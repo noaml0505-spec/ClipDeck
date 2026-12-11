@@ -1,0 +1,414 @@
+<script lang="ts">
+  import '../app.css';
+  import { onMount } from 'svelte';
+  import {
+    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onThumbReady, renameClip, setFavorite,
+    type ClipInfo, type Settings,
+  } from '$lib/api';
+  import { filterClips } from '$lib/filter';
+  import { fade, pop, reveal, rise } from '$lib/motion';
+  import { installRipples } from '$lib/ripple';
+  import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
+  import Icon from '$lib/components/Icon.svelte';
+  import Library from '$lib/components/Library.svelte';
+  import PlayerOverlay from '$lib/components/PlayerOverlay.svelte';
+  import SettingsPanel from '$lib/components/SettingsPanel.svelte';
+  import Welcome from '$lib/components/Welcome.svelte';
+
+  let clips = $state<ClipInfo[]>([]);
+  let settings = $state<Settings>({ folders: [], favorites: [] });
+  let loaded = $state(false);
+  let query = $state('');
+  let favoritesOnly = $state(false);
+  let openPath = $state<string | null>(null);
+  let showSettings = $state(false);
+  let menu = $state<{ clip: ClipInfo; x: number; y: number } | null>(null);
+  let dialog = $state<{ kind: 'rename' | 'delete'; clip: ClipInfo } | null>(null);
+  let toast = $state('');
+  let problem = $state<string | null>(null);
+  let favPops = $state(0);
+  let update = $state<{ version: string } | null>(null);
+  let dismissedUpdate = $state('');
+  let installing = $state(false);
+  // Ask GitHub at most every 30 minutes, even if the window is focused often.
+  let lastCheck = 0;
+  const refreshUpdate = () => {
+    if (Date.now() - lastCheck < 30 * 60_000) return;
+    lastCheck = Date.now();
+    checkUpdate().then((u) => (update = u), () => {});
+  };
+
+  async function runUpdate() {
+    installing = true;
+    try {
+      await installUpdate(); // the app quits here; the installer reopens it
+    } catch (e) {
+      installing = false;
+      showToast(String(e));
+    }
+  }
+  let overlay = $state<ReturnType<typeof PlayerOverlay>>();
+  // A path we just created (rename/edit) that the next library update may not contain yet.
+  let pendingPath: string | null = null;
+
+  let favorites = $derived(new Set(settings.favorites.map((f) => f.toLowerCase())));
+  let visible = $derived(filterClips(clips, query, favoritesOnly, favorites));
+  // The player browses the filtered list, unless the open clip just fell out of it.
+  let playList = $derived(openPath && !visible.some((c) => c.path === openPath) ? clips : visible);
+  let openIndex = $derived(openPath ? playList.findIndex((c) => c.path === openPath) : -1);
+  const isFav = (c: ClipInfo) => favorites.has(c.path.toLowerCase());
+
+  function showToast(text: string) {
+    toast = text;
+    setTimeout(() => { if (toast === text) toast = ''; }, 2500);
+  }
+
+  async function reload() {
+    clips = await listClips();
+    loaded = true;
+  }
+
+  onMount(() => {
+    const unlisten = [
+      onLibraryChanged((next) => {
+        clips = next;
+        if (pendingPath && next.some((c) => c.path === pendingPath)) pendingPath = null;
+        if (openPath && openPath !== pendingPath && !next.some((c) => c.path === openPath)) openPath = null;
+      }),
+      onThumbReady(({ path, thumb }) => {
+        const c = clips.find((x) => x.path === path);
+        if (c) c.thumb = thumb;
+      }),
+    ];
+    getSettings().then((s) => (settings = s));
+    toolsProblem().then((p) => (problem = p));
+    refreshUpdate();
+    const removeRipples = installRipples();
+    // A release built while ClipDeck is open shows up the next time the window is focused.
+    window.addEventListener('focus', refreshUpdate);
+    // Listen first: listing queues thumbnail jobs whose `thumb-ready` events must not be missed.
+    Promise.all(unlisten).then(reload);
+    return () => {
+      window.removeEventListener('focus', refreshUpdate);
+      removeRipples();
+      unlisten.forEach((p) => p.then((f) => f()));
+    };
+  });
+
+  async function toggleFavorite(c: ClipInfo) {
+    try {
+      settings = await setFavorite(c.path, !isFav(c));
+    } catch (e) {
+      showToast(`Couldn't update favorites: ${e}`);
+    }
+  }
+
+  async function copy(c: ClipInfo) {
+    await copyClip(c.path);
+  }
+
+  async function confirmRename(c: ClipInfo, name: string) {
+    const wasOpen = openPath === c.path;
+    if (wasOpen) overlay?.release();
+    try {
+      const newPath = await renameClip(c.path, name);
+      pendingPath = newPath;
+      const live = clips.find((x) => x.path === c.path);
+      if (live) { live.path = newPath; live.name = name; }
+      if (wasOpen) openPath = newPath;
+      settings = await getSettings();
+      dialog = null;
+    } catch (e) {
+      if (wasOpen) overlay?.restore();
+      throw e;
+    }
+  }
+
+  async function confirmDelete(c: ClipInfo) {
+    const wasOpen = openPath === c.path;
+    let next: string | null = null;
+    if (wasOpen) {
+      const i = playList.findIndex((x) => x.path === c.path);
+      next = (playList[i + 1] ?? playList[i - 1])?.path ?? null;
+      overlay?.release();
+    }
+    try {
+      await deleteClip(c.path);
+      clips = clips.filter((x) => x.path !== c.path);
+      if (wasOpen) openPath = next;
+      settings = await getSettings();
+      dialog = null;
+    } catch (e) {
+      if (wasOpen) overlay?.restore();
+      throw e;
+    }
+  }
+
+  async function edited(path: string) {
+    pendingPath = path;
+    clips = await listClips();
+    openPath = path;
+  }
+
+  function menuItems(c: ClipInfo): MenuItem[] {
+    return [
+      { label: 'Open', run: () => (openPath = c.path) },
+      { label: 'Rename…', run: () => (dialog = { kind: 'rename', clip: c }) },
+      { label: isFav(c) ? 'Remove from favorites' : 'Add to favorites', run: () => toggleFavorite(c) },
+      { label: 'Copy file', run: () => copy(c).then(() => showToast('Copied. Paste it into Discord with Ctrl+V.'), (e) => showToast(String(e))) },
+      { label: 'Delete…', danger: true, run: () => (dialog = { kind: 'delete', clip: c }) },
+    ];
+  }
+</script>
+
+<div class="app">
+  <header>
+    <h1>ClipDeck</h1>
+    <label class="search">
+      <Icon name="search" size={16} />
+      <input placeholder="Search clips" bind:value={query} spellcheck="false"
+        onkeydown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); query = ''; } }} />
+      {#if query}
+        <button class="clear" aria-label="Clear search" title="Clear search" onclick={() => (query = '')} transition:pop={{ y: 0, from: 0.4, spring: true }}>✕</button>
+      {/if}
+    </label>
+    <div class="seg" class:right={favoritesOnly} role="radiogroup" aria-label="Show">
+      <span class="seg-thumb"></span>
+      <button role="radio" aria-checked={!favoritesOnly} class:active={!favoritesOnly} onclick={() => (favoritesOnly = false)}>All</button>
+      <button role="radio" aria-checked={favoritesOnly} class:active={favoritesOnly} title="Show favorites only"
+        onclick={() => { if (!favoritesOnly) favPops++; favoritesOnly = true; }}>
+        {#key favPops}<span class="fav-icon" class:pop={favPops > 0}><Icon name={favoritesOnly ? 'star-filled' : 'star'} size={15} /></span>{/key}
+        Favorites
+      </button>
+    </div>
+    {#if loaded}
+      {#key `${visible.length}/${clips.length}`}
+        <span class="count" in:rise={{ y: 6 }}>{visible.length === clips.length ? `${clips.length} clips` : `${visible.length} of ${clips.length}`}</span>
+      {/key}
+    {/if}
+    <span class="spacer"></span>
+    <button class="icon" onclick={() => (showSettings = true)} aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7.4-2.5.1-1-.1-1 2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6-.1 1 .1 1-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    </button>
+  </header>
+
+  {#if update && update.version !== dismissedUpdate}
+    <div class="update" role="status" transition:reveal>
+      <span class="update-dot"></span>
+      <span>ClipDeck {update.version} is ready to install.</span>
+      <span class="spacer"></span>
+      {#if installing}
+        <span class="muted" in:fade><span class="spinner"></span> Updating… ClipDeck will reopen in a moment.</span>
+      {:else}
+        <button class="later" onclick={() => (dismissedUpdate = update!.version)}>Later</button>
+        <button class="primary small" onclick={runUpdate}>Update now</button>
+      {/if}
+    </div>
+  {/if}
+  {#if problem && settings.folders.length > 0}<div class="problem" role="alert" transition:reveal>{problem}</div>{/if}
+
+  <main>
+    {#if !loaded}
+      <div class="skeleton" out:fade aria-label="Loading clips">
+        {#each Array(8) as _, i}
+          <div class="ghost" in:pop|global={{ delay: i * 40 }}><div class="ghost-thumb"></div><div class="ghost-line"></div></div>
+        {/each}
+      </div>
+    {:else if settings.folders.length === 0}
+      <Welcome {problem} onchosen={(f) => { settings.folders = f; reload(); }} />
+    {:else if clips.length === 0}
+      <p class="empty" in:fade>No clips in these folders yet. Saved replays show up here automatically.</p>
+    {:else if visible.length === 0}
+      <p class="empty" in:fade>{favoritesOnly && !query ? 'No favorites yet. Star a clip to find it here.' : `No clips match "${query}".`}</p>
+    {:else}
+      <Library
+        clips={visible}
+        {favorites}
+        onopen={(i) => (openPath = visible[i].path)}
+        oncontext={(clip, e) => (menu = { clip, x: e.clientX, y: e.clientY })}
+        onfavorite={toggleFavorite}
+      />
+    {/if}
+  </main>
+</div>
+
+{#if openIndex >= 0}
+  <PlayerOverlay
+    bind:this={overlay}
+    clips={playList}
+    index={openIndex}
+    favorite={openIndex >= 0 && isFav(playList[openIndex])}
+    onclose={() => (openPath = null)}
+    onnavigate={(i) => (openPath = playList[i].path)}
+    onfavorite={() => toggleFavorite(playList[openIndex])}
+    oncopy={() => copy(playList[openIndex])}
+    onrename={() => (dialog = { kind: 'rename', clip: playList[openIndex] })}
+    ondelete={() => (dialog = { kind: 'delete', clip: playList[openIndex] })}
+    onedited={edited}
+  />
+{/if}
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clip)} onclose={() => (menu = null)} />
+{/if}
+
+{#if dialog?.kind === 'rename'}
+  {@const c = dialog.clip}
+  <Dialog title="Rename clip" confirmLabel="Rename" initialValue={c.name}
+    onconfirm={(name) => confirmRename(c, name)} oncancel={() => (dialog = null)} />
+{:else if dialog?.kind === 'delete'}
+  {@const c = dialog.clip}
+  <Dialog title={`Move "${c.name}" to the Recycle Bin?`} message="You can restore it from the Recycle Bin later."
+    confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(c)} oncancel={() => (dialog = null)} />
+{/if}
+
+{#if showSettings}
+  <SettingsPanel
+    folders={settings.folders}
+    onchange={(f) => { settings.folders = f; reload(); }}
+    onclose={() => (showSettings = false)}
+    onupdate={(u) => { update = u; dismissedUpdate = ''; }}
+  />
+{/if}
+
+{#if toast}{#key toast}<div class="toast" role="status" transition:rise={{ base: 'translateX(-50%)', y: 16 }}>{toast}</div>{/key}{/if}
+
+<style>
+  .app { height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 28px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 8px 0 0; font: 700 18px var(--font-display); letter-spacing: -0.01em; }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: min(320px, 30vw);
+    transition: width var(--dur-slow) var(--ease-out), box-shadow var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+    padding: 0 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--muted);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .search:focus-within { box-shadow: 0 0 0 2px var(--amber); width: min(440px, 38vw); color: var(--amber); }
+  .search input { flex: 1; min-width: 0; padding: 7px 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; user-select: text; }
+  .seg {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .seg-thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 3px);
+    border-radius: 7px;
+    background: var(--surface-2);
+    box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(0 0 0 / 0.3);
+    transition: transform var(--dur-slow) var(--ease-spring), background-color var(--dur) var(--ease-out), box-shadow var(--dur);
+  }
+  .seg.right .seg-thumb { transform: translateX(100%); background: rgb(245 180 60 / 0.16); box-shadow: 0 0 0 1px rgb(245 180 60 / 0.45); }
+  .seg button {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { color: var(--text); }
+  .seg.right button.active { color: var(--amber); }
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .clear:hover { color: var(--text); background: var(--line); transform: rotate(90deg); transition: transform var(--dur) var(--ease-spring), color var(--dur), background-color var(--dur); }
+  .search :global(svg) { transition: transform var(--dur-slow) var(--ease-spring); }
+  .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
+  .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 18px; padding-top: 38px; }
+  .ghost-thumb, .ghost-line {
+    border-radius: 10px;
+    background: linear-gradient(100deg, var(--surface) 40%, var(--surface-2) 50%, var(--surface) 60%) 0 0 / 300% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+  .ghost-thumb { aspect-ratio: 16 / 9; }
+  .ghost-line { height: 12px; width: 60%; margin-top: 10px; border-radius: 6px; }
+  @keyframes shimmer { to { background-position: -150% 0; } }
+  .count { display: inline-block; }
+  .later { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring); }
+  .later:hover { transform: translateY(-1px); }
+  .toast::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--amber);
+    opacity: 0.7;
+    transform-origin: left;
+    animation: countdown 2.5s linear forwards;
+  }
+  @keyframes countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  .fav-icon { display: grid; }
+  .pop { animation: pop var(--dur-slow) var(--ease-spring); }
+  @keyframes pop { 0% { transform: scale(0.6) rotate(-20deg); } 60% { transform: scale(1.3) rotate(8deg); } 100% { transform: none; } }
+  .icon svg { transition: transform var(--dur-slow) var(--ease-spring); }
+  .icon:hover svg { transform: rotate(60deg); }
+  .count { transition: color var(--dur) var(--ease-out); }
+  .count { color: var(--muted); font-size: 13px; }
+  .spacer { flex: 1; }
+  .icon { border: 0; background: none; color: var(--muted); padding: 6px; border-radius: 6px; cursor: pointer; display: grid; }
+  .icon:hover { color: var(--text); background: var(--surface-2); }
+  .update {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 28px;
+    background: rgb(245 180 60 / 0.1);
+    border-bottom: 1px solid rgb(245 180 60 / 0.3);
+  }
+  .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); animation: pulse 1.8s var(--ease-out) infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.6); } 100% { box-shadow: 0 0 0 8px rgb(245 180 60 / 0); } }
+  .update .muted { color: var(--muted); }
+  .later { border: 0; background: none; color: var(--muted); padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+  .later:hover { color: var(--text); background: var(--surface-2); }
+  .primary.small { margin-top: 0; padding: 6px 14px; }
+  .problem { padding: 10px 28px; background: rgb(229 83 75 / 0.14); border-bottom: 1px solid rgb(229 83 75 / 0.4); color: #ffb3a8; user-select: text; }
+  main { flex: 1; overflow-y: auto; padding: 24px 28px 40px; }
+  .empty { color: var(--muted); margin-top: 18vh; text-align: center; }
+  .primary { margin-top: 8px; border: 0; border-radius: 8px; padding: 9px 16px; background: var(--amber); color: #1a1406; font-weight: 600; cursor: pointer; }
+  .toast {
+    position: fixed;
+    z-index: 50;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    padding: 10px 16px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    box-shadow: 0 0 0 1px var(--line), 0 12px 30px rgb(0 0 0 / 0.4);
+  }
+</style>
