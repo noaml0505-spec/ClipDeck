@@ -18,6 +18,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      # The Rust tests generate and probe real media, so they need ffmpeg and ffprobe.
+      - uses: FedericoCarboni/setup-ffmpeg@v3
       - run: npm ci
       - run: npm test
       - run: npm run check
