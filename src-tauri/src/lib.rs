@@ -25,6 +25,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
             use tauri::Manager;
+            updates::note(&format!("ClipDeck {} started", app.package_info().version));
             commands::setup(app.handle());
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();

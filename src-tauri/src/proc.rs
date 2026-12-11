@@ -100,6 +100,10 @@ pub fn command(name: &str) -> Command {
     cmd
 }
 
+/// The job lives as long as the process; the OS closes it on exit.
+#[cfg(windows)]
+static JOB: std::sync::OnceLock<win32job::Job> = std::sync::OnceLock::new();
+
 /// Put this process in a Job Object that kills every child process when the app exits,
 /// so closing the window never leaves ffmpeg running.
 pub fn kill_children_on_exit() {
@@ -107,13 +111,24 @@ pub fn kill_children_on_exit() {
     {
         use win32job::{ExtendedLimitInfo, Job};
         let mut info = ExtendedLimitInfo::new();
-        // Breakaway is allowed only for children that ask for it (the update installer).
-        info.limit_kill_on_job_close().limit_breakaway_ok();
+        info.limit_kill_on_job_close();
         if let Ok(job) = Job::create_with_limit_info(&mut info) {
             if job.assign_current_process().is_ok() {
-                // The job must live as long as the process; the OS closes it on exit.
-                std::mem::forget(job);
+                let _ = JOB.set(job);
             }
+        }
+    }
+}
+
+/// Stop the job from killing child processes when the app exits. The updater starts the
+/// installer (without asking for breakaway, which `ShellExecute` can't do) and then quits, so
+/// without this the installer would be killed halfway through the update.
+pub fn release_children_job() {
+    #[cfg(windows)]
+    if let Some(job) = JOB.get() {
+        if let Ok(mut info) = job.query_extended_limit_info() {
+            info.clear_limits();
+            let _ = job.set_extended_limit_info(&info);
         }
     }
 }
