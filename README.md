@@ -13,6 +13,7 @@ A fast, lightweight library and player for your OBS Replay Buffer clips (Windows
 ## Install
 
 1. Download `ClipDeck_<version>_x64-setup.exe` from the [latest release](https://github.com/noaml0505-spec/ClipDeck/releases/latest).
+   It is the only file you need. The other files on the release page (`.sig`, `latest.json`, source code) are used by the in-app updater and by developers.
 2. Run it. No administrator rights needed.
 3. On first launch, choose the folder where OBS saves your replays.
 
