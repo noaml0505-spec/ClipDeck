@@ -7,6 +7,7 @@
   import type { Stem } from '$lib/trackLayout';
   import EditPanel from './EditPanel.svelte';
   import Icon from './Icon.svelte';
+  import Slice from './Slice.svelte';
   import Switch from './Switch.svelte';
   import { DUR, fade, pop, reveal, rise } from '$lib/motion';
 
@@ -207,16 +208,16 @@
   <header>
     {#key clip.path}<button class="title" onclick={onrename} title="Rename" in:rise={{ y: 6 }}><span class="tname">{clip.name}</span><span class="pencil"><Icon name="pencil" size={14} /></span></button>{/key}
     <div class="tools">
-      <button class="tool" class:on={favorite} onclick={onfavorite} title={favorite ? 'Remove from favorites' : 'Add to favorites'}>
+      <button class="tool fav" class:on={favorite} onclick={onfavorite} title={favorite ? 'Remove from favorites' : 'Add to favorites'}>
         {#key favorite}<span class="ico" in:pop={{ from: 0.5, y: 0, spring: true, duration: DUR.slow }}><Icon name={favorite ? 'star-filled' : 'star'} /></span>{/key}
       </button>
-      <button class="tool" onclick={copy} title="Copy file (paste into Discord)">
+      <button class="tool copy" onclick={copy} title="Copy file (paste into Discord)">
         {#key copied}<span class="ico" in:pop={{ from: 0.5, y: 0, spring: true }}><Icon name={copied ? 'check' : 'copy'} /></span>{/key}{#if copied}<span transition:reveal={{ duration: DUR.fast }} class="copied">Copied</span>{/if}
       </button>
-      <button class="tool" class:on={mode === 'edit'} onclick={() => (mode = mode === 'edit' ? 'play' : 'edit')} disabled={progress !== null} title="Trim and audio tracks">
+      <button class="tool trim" class:on={mode === 'edit'} onclick={() => (mode = mode === 'edit' ? 'play' : 'edit')} disabled={progress !== null} title="Trim and audio tracks">
         <span class="ico"><Icon name="trim" /></span>
       </button>
-      <button class="tool" class:on={mode === 'export'} onclick={openExport} disabled={progress !== null} title="Export audio">
+      <button class="tool exp" class:on={mode === 'export'} onclick={openExport} disabled={progress !== null} title="Export audio">
         <span class="ico"><Icon name="music" /></span>
       </button>
       <button class="tool danger" onclick={ondelete} disabled={progress !== null} title="Delete">
@@ -249,7 +250,7 @@
         <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor" /></svg>
       {/if}</span>{/key}
     </button>
-    <span class="clock">{formatTime(time)} / {formatTime(duration)}</span>
+    <span class="clock"><Slice text={`${formatTime(time)} / ${formatTime(duration)}`} /></span>
     {#if mode !== 'edit'}
       <input class="seek" type="range" min="0" max={duration || 0} step="0.01" value={time} style="--p: {progressPct}%"
         oninput={(e) => player?.seek(+e.currentTarget.value)} aria-label="Seek" />
@@ -363,18 +364,25 @@
   @keyframes wiggle { 25% { transform: rotate(-12deg); } 50% { transform: rotate(10deg); } 75% { transform: rotate(-6deg); } }
   .ico { display: grid; }
   .copied { overflow: hidden; white-space: nowrap; }
-  .tool:hover:not(:disabled) .ico { transform: translateY(-1px); }
+  /* Every tool moves its own way. */
+  .fav:hover:not(:disabled) .ico { animation: mv-twirl 560ms var(--ease-spring); }
+  .copy:hover:not(:disabled) .ico { animation: mv-hop-diag 480ms var(--ease-out); }
+  .trim:hover:not(:disabled) .ico { animation: mv-snip 560ms var(--ease-out); }
+  .exp:hover:not(:disabled) .ico { animation: mv-dance 560ms var(--ease-out); }
+  .mute:hover svg { animation: mv-buzz 420ms var(--ease-out); }
+  .title:hover .tname { translate: 3px 0; }
+  .tname { transition: translate var(--dur) var(--ease-spring); }
   .ico { transition: transform var(--dur) var(--ease-spring); }
   video { opacity: 0; transition: opacity var(--dur-slow) var(--ease-out); }
   video.ready { opacity: 1; }
   .nav { transition: transform var(--dur) var(--ease-spring), color var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out), opacity var(--dur); }
-  .prev:hover:not(:disabled) { transform: translateX(-3px); }
-  .next:hover:not(:disabled) { transform: translateX(3px); }
+  .prev:hover:not(:disabled) { animation: mv-nudge-l 520ms var(--ease-out); }
+  .next:hover:not(:disabled) { animation: mv-nudge-r 520ms var(--ease-out); }
   .play { transition: transform var(--dur) var(--ease-spring), box-shadow var(--dur) var(--ease-out), scale var(--dur-fast) var(--ease-spring); }
-  .play:hover { transform: scale(1.08); box-shadow: 0 0 0 6px rgb(231 233 239 / 0.08); }
+  .play:hover { animation: mv-heartbeat 700ms var(--ease-out); box-shadow: 0 0 0 6px rgb(231 233 239 / 0.08); }
   .title { transition: background-color var(--dur) var(--ease-out); }
   .primary { transition: filter var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
-  .primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+  .primary:hover:not(:disabled) { filter: brightness(1.08); animation: mv-jelly 560ms var(--ease-out), mv-glow 700ms var(--ease-out); }
   input[type='range']::-webkit-slider-thumb { transition: transform var(--dur) var(--ease-spring); }
   input[type='range']:hover::-webkit-slider-thumb { transform: scale(1.35); }
   input[type='range']:active::-webkit-slider-thumb { transform: scale(1.6); }

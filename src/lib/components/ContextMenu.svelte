@@ -47,7 +47,23 @@
     text-align: left;
     cursor: pointer;
   }
-  button { transition: background-color var(--dur-fast) var(--ease-out), padding-left var(--dur) var(--ease-spring), color var(--dur); }
+  button { position: relative; transition: background-color var(--dur-fast) var(--ease-out), padding-left var(--dur) var(--ease-spring), color var(--dur); }
   button:hover, button:focus-visible { background: var(--line); outline: none; padding-left: 14px; }
+  /* An accent bar grows out of the row's middle. */
+  button::before {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--amber);
+    transform: scaleY(0);
+    transition: transform var(--dur) var(--ease-spring);
+  }
+  button:hover::before, button:focus-visible::before { transform: scaleY(1); }
   .danger { color: #ff8a7a; }
+  .danger::before { background: #e5534b; }
+  .danger:hover { animation: mv-shake 420ms var(--ease-out); }
 </style>

@@ -80,6 +80,10 @@
   .on .knob { transform: translateX(14px); background: #1a1406; }
   .switch:active:not(:disabled) .knob { width: 17px; }
   .on.switch:active:not(:disabled) .knob { transform: translateX(11px); }
-  .switch:not(:disabled):hover .track { box-shadow: inset 0 0 0 1px var(--muted); }
+  /* On hover the knob peeks toward where it would go and the whole track gives a little jelly wobble. */
+  .switch:not(:disabled):hover .track { box-shadow: inset 0 0 0 1px var(--muted); animation: mv-rubber 520ms var(--ease-out); }
+  .switch:not(:disabled):not(:active):hover .knob { transform: translateX(3px); }
+  .on.switch:not(:disabled):not(:active):hover .knob { transform: translateX(11px); }
+  .switch:not(:disabled):hover .label { transform: translateX(2px); }
   .on.switch:not(:disabled):hover .track { box-shadow: none; filter: brightness(1.08); }
 </style>

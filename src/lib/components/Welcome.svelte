@@ -63,7 +63,7 @@
     cursor: pointer;
     transition: transform var(--dur) var(--ease-spring), filter var(--dur);
   }
-  .primary:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.08); }
+  .primary:hover:not(:disabled) { filter: brightness(1.08); animation: mv-float 640ms var(--ease-out), mv-glow 800ms var(--ease-out); }
   .primary:disabled { opacity: 0.7; cursor: default; }
   .hint { margin: 18px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
   .error { margin: 14px 0 0; color: #ffb3a8; font-size: 13px; }

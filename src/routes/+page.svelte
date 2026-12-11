@@ -12,6 +12,7 @@
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import Library from '$lib/components/Library.svelte';
+  import Slice from '$lib/components/Slice.svelte';
   import PlayerOverlay from '$lib/components/PlayerOverlay.svelte';
   import SettingsPanel from '$lib/components/SettingsPanel.svelte';
   import Welcome from '$lib/components/Welcome.svelte';
@@ -184,7 +185,7 @@
     </div>
     {#if loaded}
       {#key `${visible.length}/${clips.length}`}
-        <span class="count" in:rise={{ y: 6 }}>{visible.length === clips.length ? `${clips.length} clips` : `${visible.length} of ${clips.length}`}</span>
+        <span class="count" in:rise={{ y: 6 }}><Slice text={visible.length === clips.length ? `${clips.length} clips` : `${visible.length} of ${clips.length}`} /></span>
       {/key}
     {/if}
     <span class="spacer"></span>
@@ -343,7 +344,12 @@
     font-size: 10px;
     cursor: pointer;
   }
-  .clear:hover { color: var(--text); background: var(--line); transform: rotate(90deg); transition: transform var(--dur) var(--ease-spring), color var(--dur), background-color var(--dur); }
+  .clear:hover { color: var(--text); background: var(--line); animation: mv-turn 460ms var(--ease-spring); }
+  /* All: squashes down and pops back up. Favorites: swings like a pendulum, star twirling. */
+  .seg button:nth-of-type(1):hover { animation: mv-squash 460ms var(--ease-out); }
+  .seg button:nth-of-type(2) { transform-origin: 50% 0; }
+  .seg button:nth-of-type(2):hover { animation: mv-swing 640ms var(--ease-out); }
+  .seg button:nth-of-type(2):hover .fav-icon:not(.pop) { animation: mv-twirl 560ms var(--ease-spring); }
   .search :global(svg) { transition: transform var(--dur-slow) var(--ease-spring); }
   .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
   .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 18px; padding-top: 38px; }
@@ -357,7 +363,8 @@
   @keyframes shimmer { to { background-position: -150% 0; } }
   .count { display: inline-block; }
   .later { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring); }
-  .later:hover { transform: translateY(-1px); }
+  .later:hover { animation: mv-nudge-r 520ms var(--ease-out); }
+  .primary.small:hover:not(:disabled) { animation: mv-float 520ms var(--ease-out), mv-glow 700ms var(--ease-out); }
   .toast::after {
     content: '';
     position: absolute;

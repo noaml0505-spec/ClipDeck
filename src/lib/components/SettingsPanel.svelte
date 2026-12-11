@@ -71,13 +71,13 @@
       <li class="empty">No folders yet.</li>
     {/each}
   </ul>
-  <button class="add" onclick={add}>Add folder…</button>
+  <button class="add plus" onclick={add}>Add folder…</button>
   {#if error}<p class="error" transition:reveal>{error}</p>{/if}
 
   <section class="about">
     <h3>About</h3>
     <p class="hint">ClipDeck {version}</p>
-    <button class="add" onclick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</button>
+    <button class="add rubber" onclick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</button>
     {#if updateNote}<p class="note" transition:reveal>{updateNote}</p>{/if}
   </section>
 </div>
@@ -96,7 +96,8 @@
     border-left: 1px solid var(--line);
   }
   .add { transition: box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
-  .add:hover { transform: translateY(-1px); }
+  .plus:hover:not(:disabled) { animation: mv-jelly 560ms var(--ease-out); }
+  .rubber:hover:not(:disabled) { animation: mv-rubber 560ms var(--ease-out); }
   .icon { transition: color var(--dur), transform var(--dur-slow) var(--ease-spring); }
   .icon:hover { transform: rotate(90deg); }
   header { display: flex; align-items: center; justify-content: space-between; }
@@ -122,7 +123,7 @@
   li { transition: background-color var(--dur) var(--ease-out), padding var(--dur) var(--ease-spring); border-radius: 6px; }
   li:not(.empty):hover { background: var(--surface-2); padding-left: 8px; padding-right: 4px; }
   .remove { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
-  .remove:hover { transform: translateX(-2px); }
+  .remove:hover { animation: mv-shake 420ms var(--ease-out); }
   .add { background: var(--surface-2); padding: 8px 14px; box-shadow: 0 0 0 1px var(--line); }
   .add:hover { box-shadow: 0 0 0 1px var(--amber); }
   .error { color: #ff8a7a; }

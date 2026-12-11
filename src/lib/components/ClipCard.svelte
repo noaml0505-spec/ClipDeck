@@ -3,6 +3,7 @@
   import { clockTime, formatTime } from '$lib/format';
 
   import Icon from './Icon.svelte';
+  import Slice from './Slice.svelte';
 
   let { clip, favorite, onopen, oncontext, onfavorite }: {
     clip: ClipInfo;
@@ -37,11 +38,11 @@
     <span class="hover-play" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
     </span>
-    <span class="duration">{formatTime(clip.duration)}</span>
+    <span class="duration"><Slice text={formatTime(clip.duration)} /></span>
   </div>
   <div class="meta">
     <span class="name">{clip.name}</span>
-    <span class="time">{clockTime(clip.modifiedMs)}</span>
+    <span class="time"><Slice text={clockTime(clip.modifiedMs)} /></span>
   </div>
 </button>
 <button
@@ -135,6 +136,7 @@
   .star.on { color: var(--amber); }
   .star:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
   .icon { display: grid; }
+  .star:hover .icon:not(.pop) { animation: mv-twirl 560ms var(--ease-spring); }
   /* A play button that grows out of the middle of the thumbnail on hover. */
   .hover-play {
     position: absolute;

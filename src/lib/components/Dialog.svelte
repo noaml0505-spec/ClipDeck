@@ -53,7 +53,7 @@
   {/if}
   {#if error}<p class="error" transition:reveal>{error}</p>{/if}
   <div class="buttons">
-    <button onclick={oncancel} disabled={busy}>Cancel</button>
+    <button class="cancel" onclick={oncancel} disabled={busy}>Cancel</button>
     <button bind:this={confirmBtn} class="confirm" class:danger onclick={confirm} disabled={busy || !!invalid}>{confirmLabel}</button>
   </div>
 </div>
@@ -94,8 +94,10 @@
   button { border: 0; border-radius: 7px; padding: 8px 14px; background: var(--surface-2); cursor: pointer; box-shadow: 0 0 0 1px var(--line); }
   button:disabled { opacity: 0.5; cursor: default; }
   button { transition: filter var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring), opacity var(--dur); }
-  button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px var(--muted); }
-  .confirm:hover:not(:disabled) { filter: brightness(1.08); box-shadow: none; }
+  button:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--muted); }
+  .cancel:hover:not(:disabled) { animation: mv-retreat 460ms var(--ease-out); }
+  .confirm:hover:not(:disabled) { filter: brightness(1.08); box-shadow: none; animation: mv-float 520ms var(--ease-out), mv-glow 700ms var(--ease-out); }
+  .confirm.danger:hover:not(:disabled) { animation: mv-shake 420ms var(--ease-out), mv-glow-red 700ms var(--ease-out); }
   input { transition: box-shadow var(--dur) var(--ease-out); }
   .confirm { background: var(--amber); color: #1a1406; font-weight: 600; box-shadow: none; }
   .confirm.danger { background: #e5534b; color: #fff; }

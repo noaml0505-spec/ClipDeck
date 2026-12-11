@@ -95,6 +95,101 @@ button { font: inherit; color: inherit; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* A small vocabulary of physical hover moves. Each button picks its own (see the components);
+   they all start and end at rest, so they can be replayed every time the pointer comes back. */
+@keyframes mv-turn { to { transform: rotate(180deg); } }
+@keyframes mv-jelly {
+  30% { transform: scale(1.14, 0.86); }
+  55% { transform: scale(0.92, 1.1); }
+  78% { transform: scale(1.04, 0.98); }
+}
+@keyframes mv-squash {
+  35% { transform: translateY(2px) scale(1.1, 0.8); }
+  65% { transform: translateY(-3px) scale(0.95, 1.1); }
+}
+@keyframes mv-swing {
+  25% { transform: rotate(-12deg); }
+  55% { transform: rotate(9deg); }
+  78% { transform: rotate(-4deg); }
+}
+@keyframes mv-nudge-r {
+  35% { transform: translateX(6px); }
+  60% { transform: translateX(-1px); }
+  80% { transform: translateX(3px); }
+}
+@keyframes mv-nudge-l {
+  35% { transform: translateX(-6px); }
+  60% { transform: translateX(1px); }
+  80% { transform: translateX(-3px); }
+}
+@keyframes mv-float {
+  40% { transform: translateY(-5px); }
+  70% { transform: translateY(1px); }
+}
+@keyframes mv-chop {
+  30% { transform: translateY(-5px) rotate(-2deg); }
+  52% { transform: translateY(2px) scale(1.06, 0.86); }
+  75% { transform: translateY(-1px); }
+}
+@keyframes mv-skew {
+  30% { transform: skewX(-14deg) translateX(-2px); }
+  60% { transform: skewX(8deg) translateX(1px); }
+}
+@keyframes mv-flip { from { transform: perspective(300px) rotateX(0); } to { transform: perspective(300px) rotateX(360deg); } }
+@keyframes mv-shake {
+  15% { transform: translateX(-4px) rotate(-1.5deg); }
+  35% { transform: translateX(4px) rotate(1.5deg); }
+  55% { transform: translateX(-3px); }
+  75% { transform: translateX(2px); }
+}
+@keyframes mv-retreat {
+  35% { transform: translateX(-5px) scale(0.95); }
+  70% { transform: translateX(1px) scale(1.01); }
+}
+@keyframes mv-heartbeat {
+  20% { transform: scale(1.2); }
+  40% { transform: scale(1.04); }
+  60% { transform: scale(1.14); }
+}
+@keyframes mv-twirl {
+  50% { transform: rotate(40deg) scale(1.35); }
+  to { transform: rotate(72deg); }
+}
+@keyframes mv-hop-diag {
+  40% { transform: translate(3px, -3px) scale(1.12); }
+  70% { transform: translate(-1px, 1px); }
+}
+@keyframes mv-snip {
+  20% { transform: rotate(-22deg) scale(1.1); }
+  40% { transform: rotate(14deg); }
+  60% { transform: rotate(-16deg); }
+  80% { transform: rotate(6deg); }
+}
+@keyframes mv-dance {
+  25% { transform: translateY(-4px) rotate(10deg); }
+  50% { transform: translateY(0) rotate(-8deg); }
+  75% { transform: translateY(-2px) rotate(4deg); }
+}
+@keyframes mv-buzz {
+  15% { transform: translateX(-2px); }
+  30% { transform: translateX(2px); }
+  45% { transform: translateX(-2px) scale(1.1); }
+  60% { transform: translateX(1px); }
+}
+@keyframes mv-rubber {
+  30% { transform: scale(1.18, 0.88); }
+  50% { transform: scale(0.92, 1.06); }
+  70% { transform: scale(1.05, 0.98); }
+}
+@keyframes mv-glow {
+  from { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.55); }
+  to { box-shadow: 0 0 0 10px rgb(245 180 60 / 0); }
+}
+@keyframes mv-glow-red {
+  from { box-shadow: 0 0 0 0 rgb(229 83 75 / 0.55); }
+  to { box-shadow: 0 0 0 10px rgb(229 83 75 / 0); }
+}
+
 main { scroll-behavior: smooth; }
 
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }

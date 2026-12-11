@@ -3,6 +3,7 @@
   import { formatTime } from '$lib/format';
   import { keptSegments, newCut, type Range } from '$lib/segments';
   import type { Stem } from '$lib/trackLayout';
+  import Slice from './Slice.svelte';
   import Switch from './Switch.svelte';
   import { fade, pop, reveal, shrink } from '$lib/motion';
 
@@ -106,11 +107,11 @@
 
   <div class="row">
     <span class="times">
-      {formatTime(start)} – {formatTime(end)}
-      <span class="len">({length.toFixed(1)} s{#if parts.length > 1}, {parts.length} parts{/if})</span>
+      <Slice text={`${formatTime(start)} – ${formatTime(end)}`} />
+      <span class="len"><Slice text={`(${length.toFixed(1)} s${parts.length > 1 ? `, ${parts.length} parts` : ''})`} /></span>
     </span>
-    <button class="ghost" onclick={addCut} disabled={busy || !canAddCut} title="Remove the part around the playhead">Cut out a part</button>
-    <button class="ghost" onclick={() => onpreview(parts)} disabled={busy || parts.length === 0}>Preview</button>
+    <button class="ghost chop" onclick={addCut} disabled={busy || !canAddCut} title="Remove the part around the playhead">Cut out a part</button>
+    <button class="ghost skew" onclick={() => onpreview(parts)} disabled={busy || parts.length === 0}>Preview</button>
     {#if stems.length > 1}
       <div class="keep" role="group" aria-label="Audio tracks to keep">
         {#each stems as stem, i (stem.track)}
@@ -124,8 +125,8 @@
       <span class="times">Saving… {Math.round((progress ?? 0) * 100)}%</span>
     {:else}
       <span class="actions" in:fade>
-      <button class="ghost" onclick={oncancel}>Cancel</button>
-      <button class="ghost" onclick={() => onsave(spec(), true)} disabled={parts.length === 0}>Replace original</button>
+      <button class="ghost retreat" onclick={oncancel}>Cancel</button>
+      <button class="ghost flip" onclick={() => onsave(spec(), true)} disabled={parts.length === 0}>Replace original</button>
       <button class="primary" onclick={() => onsave(spec(), false)} disabled={parts.length === 0}>Save as new clip</button>
       </span>
     {/if}
@@ -178,7 +179,11 @@
   .remove-cut:hover:not(:disabled) { transform: scale(1.2) rotate(90deg); background: #e5534b; }
   .range, .outside, .cut { transition: opacity var(--dur) var(--ease-out); }
   .primary { transition: filter var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
-  .primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+  .primary:hover:not(:disabled) { filter: brightness(1.08); animation: mv-float 520ms var(--ease-out), mv-glow 700ms var(--ease-out); }
+  .chop:hover:not(:disabled) { animation: mv-chop 480ms var(--ease-out); }
+  .skew:hover:not(:disabled) { animation: mv-skew 520ms var(--ease-out); }
+  .retreat:hover:not(:disabled) { animation: mv-retreat 460ms var(--ease-out); }
+  .flip:hover:not(:disabled) { animation: mv-flip 700ms var(--ease-out); }
   .handle:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .times { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
