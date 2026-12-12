@@ -1,5 +1,6 @@
-//! Watches clip folders (non-recursive). After changes settle — and new files stop growing,
+//! Watches clip folders recursively. After changes settle — and new files stop growing,
 //! since OBS may still be writing — calls `on_change` so the caller can rescan.
+//! Directory events are forwarded too (a whole folder moved in produces only one).
 use std::path::Path;
 use std::time::Duration;
 
@@ -39,7 +40,7 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             for p in event.paths {
-                if crate::library::is_mp4(&p) {
+                if crate::library::is_mp4(&p) || p.extension().is_none() {
                     let _ = tx.send(p);
                 }
             }
@@ -48,7 +49,7 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
     for f in folders {
         let p = Path::new(f);
         if p.is_dir() {
-            watcher.watch(p, notify::RecursiveMode::NonRecursive)?;
+            watcher.watch(p, notify::RecursiveMode::Recursive)?;
         }
     }
     std::thread::spawn(move || {
@@ -59,7 +60,7 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
                 changed.insert(p);
             }
             for p in &changed {
-                if p.exists() {
+                if crate::library::is_mp4(p) && p.exists() {
                     wait_stable(p, Duration::from_millis(500), 2);
                 }
             }
@@ -136,5 +137,54 @@ mod tests {
         wait_for(true);
         std::fs::remove_file(&dest).unwrap();
         wait_for(false);
+    }
+
+    fn wait_for_clip(rx: &mpsc::Receiver<Vec<String>>, name: &str) {
+        loop {
+            let names = rx.recv_timeout(Duration::from_secs(8)).expect("no library-changed within 8s");
+            if names.contains(&name.to_string()) {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn watcher_emits_in_subfolder() {
+        let src = tempfile::tempdir().unwrap();
+        let fixture = crate::test_support::make_clip(src.path(), "new.mp4", 1, 1);
+        let watched = tempfile::tempdir().unwrap();
+        let sub = watched.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let folders = vec![watched.path().to_string_lossy().to_string()];
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let f2 = folders.clone();
+        let _h = watch(&folders, move || {
+            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
+            tx.lock().unwrap().send(names).unwrap();
+        })
+        .unwrap();
+        std::fs::copy(&fixture, sub.join("new.mp4")).unwrap();
+        wait_for_clip(&rx, "new");
+    }
+
+    #[test]
+    fn watcher_emits_on_folder_moved_in() {
+        let outside = tempfile::tempdir().unwrap();
+        let batch = outside.path().join("batch");
+        std::fs::create_dir(&batch).unwrap();
+        crate::test_support::make_clip(&batch, "a.mp4", 1, 1);
+        let watched = tempfile::tempdir().unwrap();
+        let folders = vec![watched.path().to_string_lossy().to_string()];
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let f2 = folders.clone();
+        let _h = watch(&folders, move || {
+            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
+            tx.lock().unwrap().send(names).unwrap();
+        })
+        .unwrap();
+        std::fs::rename(&batch, watched.path().join("batch")).unwrap();
+        wait_for_clip(&rx, "a");
     }
 }
