@@ -272,6 +272,8 @@ pub fn apply_with(
         on_progress,
     )?;
     let ext = clip.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+    // Replacing must not bump the clip to "newest": remember the original dates first.
+    let original_times = if replace { std::fs::metadata(clip).ok() } else { None };
     let target = if replace {
         if let Err(e) = trash(clip) {
             let _ = std::fs::remove_file(&tmp);
@@ -282,7 +284,26 @@ pub fn apply_with(
         unique_path(&dir, |n| if n == 1 { format!("{stem}_edit.{ext}") } else { format!("{stem}_edit{n}.{ext}") })
     };
     std::fs::rename(&tmp, &target).map_err(|e| format!("Couldn't save the edited clip: {e}"))?;
+    if let Some(meta) = original_times {
+        restore_times(&target, &meta);
+    }
     Ok(target)
+}
+
+/// Best effort: give `target` the modified (and, where available, created) time of the original.
+fn restore_times(target: &Path, original: &std::fs::Metadata) {
+    let Ok(modified) = original.modified() else { return };
+    let mut times = std::fs::FileTimes::new().set_modified(modified);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        if let Ok(created) = original.created() {
+            times = times.set_created(created);
+        }
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(target) {
+        let _ = f.set_times(times);
+    }
 }
 
 pub fn apply(clip: &Path, spec: &EditSpec, meta: &ClipMeta, replace: bool, on_progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
@@ -423,6 +444,19 @@ mod tests {
         let info = crate::probe::probe(&clip).unwrap();
         assert!((info.duration - 1.0).abs() < 0.05);
         assert_eq!(tmp_files(d.path()), 0);
+    }
+
+    #[test]
+    fn replace_keeps_original_modified_time() {
+        let d = tempfile::tempdir().unwrap();
+        let clip = make_clip(d.path(), "old.mp4", 4, 3);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 24 * 3600);
+        std::fs::OpenOptions::new().write(true).open(&clip).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
+        apply_with(&clip, &spec(0.5, 1.5, &[true, true, true]), &FOUR, true, detect_encoder(), &delete, &|_| {}).unwrap();
+        let got = std::fs::metadata(&clip).unwrap().modified().unwrap();
+        let diff = got.duration_since(old).unwrap_or_else(|e| e.duration());
+        assert!(diff < std::time::Duration::from_secs(2), "modified time was not preserved");
     }
 
     #[test]

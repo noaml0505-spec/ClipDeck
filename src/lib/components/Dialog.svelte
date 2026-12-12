@@ -70,9 +70,10 @@
     width: min(440px, 90vw);
     transform: translate(-50%, -50%);
     padding: 20px 22px 18px;
-    border-radius: 12px;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / 0.5);
+    border-radius: 20px;
+    background: var(--glass-fill), rgb(20 22 30 / 0.6);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim), 0 24px 60px rgb(0 0 0 / 0.5);
   }
   h2 { margin: 0 0 8px; font: 600 17px var(--font-display); overflow-wrap: anywhere; }
   p { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -82,7 +83,7 @@
     padding: 8px 10px;
     border: 0;
     border-radius: 7px;
-    background: var(--bg);
+    background: rgb(0 0 0 / 0.28);
     color: var(--text);
     font: inherit;
     box-shadow: 0 0 0 1px var(--line);

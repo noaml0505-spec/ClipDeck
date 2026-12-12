@@ -92,8 +92,9 @@
     width: min(460px, 92vw);
     z-index: 21;
     padding: 20px 22px;
-    background: var(--surface);
-    border-left: 1px solid var(--line);
+    background: var(--glass-fill), rgb(20 22 30 / 0.6);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim);
   }
   .add { transition: box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
   .plus:hover:not(:disabled) { animation: mv-jelly 560ms var(--ease-out); }

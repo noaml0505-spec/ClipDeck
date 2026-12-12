@@ -73,8 +73,8 @@
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-thumb);
     overflow: hidden;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px var(--line);
+    background: var(--glass-fill);
+    box-shadow: var(--glass-rim), 0 8px 24px rgb(0 0 0 / 0.3);
     transition: box-shadow 120ms ease;
   }
   .card:hover .thumb { box-shadow: 0 0 0 2px var(--amber); }

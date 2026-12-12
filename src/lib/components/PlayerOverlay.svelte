@@ -39,6 +39,8 @@
   let duration = $state(0);
   let paused = $state(false);
   let firstFrame = $state(false);
+  // The screen takes the video's own shape, so there are no black side bars.
+  let ratio = $state(16 / 9);
   let stems = $state<Stem[]>([]);
   let enabled = $state<boolean[]>([]);
   // Remembered across clips and app restarts.
@@ -230,14 +232,14 @@
 
   <div class="stage">
     <button class="nav prev" disabled={index === 0 || progress !== null} onclick={() => onnavigate(index - 1)} aria-label="Previous clip">‹</button>
-    <div class="screen">
+    <div class="screen" style="--ratio: {ratio}">
       {#if !clip.hasVideo}
         <div class="poster audio-only">Audio only</div>
       {:else if clip.thumb && !firstFrame}
         {#key clip.path}<img class="poster" src={assetUrl(clip.thumb)} alt="" in:fade={{ duration: DUR.base }} out:fade={{ duration: DUR.slow }} />{/key}
       {/if}
       <!-- svelte-ignore a11y_media_has_caption -->
-      <video bind:this={video} class:ready={firstFrame} onloadeddata={() => (firstFrame = true)} onclick={() => player?.toggle()} playsinline></video>
+      <video bind:this={video} class:ready={firstFrame} onloadedmetadata={() => { if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight; }} onloadeddata={() => (firstFrame = true)} onclick={() => player?.toggle()} playsinline></video>
     </div>
     <button class="nav next" disabled={index === clips.length - 1 || progress !== null} onclick={() => onnavigate(index + 1)} aria-label="Next clip">›</button>
   </div>
@@ -326,9 +328,10 @@
     flex-direction: column;
     gap: 12px;
     padding: 12px 18px 16px;
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgb(0 0 0 / 0.5);
+    background: var(--glass-fill), rgb(20 22 30 / 0.55);
+    backdrop-filter: var(--glass-blur);
+    border-radius: 22px;
+    box-shadow: var(--glass-rim), 0 30px 80px rgb(0 0 0 / 0.5);
   }
   header { display: flex; align-items: center; gap: 12px; }
   button { border: 0; background: none; cursor: pointer; }
@@ -389,8 +392,18 @@
   .tool.danger:hover:not(:disabled) { color: #ff8a7a; }
   .sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
 
-  .stage { flex: 1; min-height: 0; display: flex; align-items: center; gap: 8px; }
-  .screen { position: relative; flex: 1; height: 100%; background: #000; border-radius: 8px; overflow: hidden; }
+  .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; container-type: size; }
+  /* As large as fits between the arrows, in the video's own aspect ratio. */
+  .screen {
+    position: relative;
+    flex: none;
+    width: min(calc(100cqw - 96px), calc(100cqh * var(--ratio)));
+    aspect-ratio: var(--ratio);
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 12px 40px rgb(0 0 0 / 0.45);
+  }
   video, .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .poster { z-index: 1; }
   .audio-only { display: grid; place-items: center; color: var(--muted); pointer-events: none; }

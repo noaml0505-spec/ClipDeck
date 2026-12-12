@@ -33,9 +33,10 @@
     min-width: 190px;
     transform-origin: top left;
     padding: 5px;
-    border-radius: 9px;
-    background: var(--surface-2);
-    box-shadow: 0 0 0 1px var(--line), 0 12px 30px rgb(0 0 0 / 0.45);
+    border-radius: 16px;
+    background: var(--glass-fill), rgb(24 26 34 / 0.6);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim), 0 12px 30px rgb(0 0 0 / 0.45);
   }
   button {
     display: block;

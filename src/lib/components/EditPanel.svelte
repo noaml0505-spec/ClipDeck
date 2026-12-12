@@ -183,7 +183,11 @@
   .chop:hover:not(:disabled) { animation: mv-chop 480ms var(--ease-out); }
   .skew:hover:not(:disabled) { animation: mv-skew 520ms var(--ease-out); }
   .retreat:hover:not(:disabled) { animation: mv-retreat 460ms var(--ease-out); }
-  .flip:hover:not(:disabled) { animation: mv-flip 700ms var(--ease-out); }
+  .flip:hover:not(:disabled) {
+    background-image: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.28) 50%, transparent 65%), var(--glass-fill);
+    background-size: 220% 100%, 100% 100%;
+    animation: mv-sheen 700ms var(--ease-out);
+  }
   .handle:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .times { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -192,9 +196,9 @@
   .spacer { flex: 1; }
   button { border: 0; border-radius: 7px; padding: 7px 13px; cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
-  .ghost { background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); }
-  .ghost:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--muted); }
-  .primary { background: var(--amber); color: #1a1406; font-weight: 600; }
+  .ghost { background: var(--glass-fill); backdrop-filter: blur(12px) saturate(160%); box-shadow: var(--glass-rim); border-radius: 999px; padding: 7px 16px; }
+  .ghost:hover:not(:disabled) { box-shadow: var(--glass-rim), 0 0 0 1px rgb(255 255 255 / 0.28); }
+  .primary { background: linear-gradient(180deg, #ffcb5f, var(--amber)); color: #1a1406; font-weight: 600; border-radius: 999px; padding: 7px 16px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 4px 16px rgb(245 180 60 / 0.28); }
   .progress { width: 180px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
   .progress div { height: 100%; background: var(--amber); transition: width 120ms linear; }
   .error { margin: 0; color: #ff8a7a; }

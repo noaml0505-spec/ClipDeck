@@ -286,10 +286,11 @@
     width: min(320px, 30vw);
     transition: width var(--dur-slow) var(--ease-out), box-shadow var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
     padding: 0 10px;
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: 999px;
+    background: var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
     color: var(--muted);
-    box-shadow: 0 0 0 1px var(--line);
+    box-shadow: var(--glass-rim);
   }
   .search:focus-within { box-shadow: 0 0 0 2px var(--amber); width: min(440px, 38vw); color: var(--amber); }
   .search input { flex: 1; min-width: 0; padding: 7px 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; user-select: text; }
@@ -298,9 +299,10 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     padding: 3px;
-    border-radius: 9px;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px var(--line);
+    border-radius: 999px;
+    background: var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim);
   }
   .seg-thumb {
     position: absolute;
