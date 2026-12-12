@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import { trackScan } from './progress';
+import { trackScan, type Library } from './progress';
 
 /** Mirrors the Rust `ClipInfo` (serialized camelCase). */
 export type ClipInfo = {
@@ -24,7 +24,7 @@ export type EditSpec = { segments: { start: number; end: number }[]; keep: boole
 
 export const getSettings = () => invoke<Settings>('get_settings');
 export const setFolders = (folders: string[]) => trackScan(invoke<Settings>('set_folders', { folders }));
-export const listClips = () => trackScan(invoke<ClipInfo[]>('list_clips'));
+export const listClips = () => trackScan(invoke<Library>('list_clips'));
 export const readAudioTrack = (path: string, track: number) =>
   invoke<ArrayBuffer>('read_audio_track', { path, track });
 
@@ -45,11 +45,11 @@ export const installUpdate = () => invoke<void>('install_update');
 export const onEditProgress = (cb: (p: { path: string; ratio: number }) => void): Promise<UnlistenFn> =>
   listen<{ path: string; ratio: number }>('edit-progress', (e) => cb(e.payload));
 
-export const onLibraryChanged = (cb: (clips: ClipInfo[]) => void): Promise<UnlistenFn> =>
-  listen<ClipInfo[]>('library-changed', (e) => cb(e.payload));
+export const onLibraryChanged = (cb: (lib: Library) => void): Promise<UnlistenFn> =>
+  listen<Library>('library-changed', (e) => cb(e.payload));
 /** Partial clip lists sent while a scan is still probing new files. */
-export const onLibraryProgress = (cb: (clips: ClipInfo[]) => void): Promise<UnlistenFn> =>
-  listen<ClipInfo[]>('library-progress', (e) => cb(e.payload));
+export const onLibraryProgress = (cb: (lib: Library) => void): Promise<UnlistenFn> =>
+  listen<Library>('library-progress', (e) => cb(e.payload));
 export const onThumbReady = (cb: (p: { path: string; thumb: string }) => void): Promise<UnlistenFn> =>
   listen<{ path: string; thumb: string }>('thumb-ready', (e) => cb(e.payload));
 

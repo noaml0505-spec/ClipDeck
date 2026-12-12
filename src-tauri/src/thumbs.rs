@@ -128,7 +128,7 @@ mod tests {
     fn queue_generates_and_notifies() {
         let d = tempfile::tempdir().unwrap();
         let path = make_clip(d.path(), "a.mp4", 1, 1);
-        let idx = Mutex::new(crate::library::Index::default());
+        let idx = crate::library::ProbeCache::default();
         let clips = crate::library::scan(&[d.path().to_string_lossy().to_string()], &idx, |_| {});
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);

@@ -15,11 +15,39 @@ export async function trackScan<T>(p: Promise<T>): Promise<T> {
 
 export const isScanning = () => inFlight > 0;
 
+/** A clip list and the generation of the scan that made it (mirrors the Rust `Library`). */
+export type Library = { generation: number; clips: ClipInfo[] };
+
 /**
- * The list to show after a `library-progress` partial arrives: the partial while a scan is in
- * flight, otherwise the current list (a late partial must not replace the final one). An empty
- * partial never blanks a grid that is already shown.
+ * Decides which library list to show. Scans can overlap and replies and events can arrive out
+ * of order, so a list from an older scan than the one shown is dropped, and so is a partial
+ * once its scan's final list is shown. Each method returns the list to show, or null to keep
+ * the current one.
  */
-export function applyProgress(scanning: boolean, current: ClipInfo[], partial: ClipInfo[]): ClipInfo[] {
-  return scanning && partial.length > 0 ? partial : current;
+export class LibraryView {
+  private shown = 0;
+  private final = false;
+
+  private stale(generation: number): boolean {
+    return generation < this.shown || (generation === this.shown && this.final);
+  }
+
+  /** A finished scan's list (`list_clips` or `library-changed`). Generation 0 means none yet. */
+  full(lib: Library): ClipInfo[] | null {
+    if (lib.generation === 0 || this.stale(lib.generation)) return null;
+    this.shown = lib.generation;
+    this.final = true;
+    return lib.clips;
+  }
+
+  /**
+   * A `library-progress` partial: shown only while this window waits for a scan, and an empty
+   * partial never blanks a grid that is already shown.
+   */
+  partial(scanning: boolean, lib: Library): ClipInfo[] | null {
+    if (!scanning || lib.clips.length === 0 || this.stale(lib.generation)) return null;
+    this.shown = lib.generation;
+    this.final = false;
+    return lib.clips;
+  }
 }

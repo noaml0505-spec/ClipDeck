@@ -6,7 +6,7 @@
     type ClipInfo, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
-  import { applyProgress, isScanning } from '$lib/progress';
+  import { isScanning, LibraryView } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
   import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
@@ -66,22 +66,27 @@
     setTimeout(() => { if (toast === text) toast = ''; }, 2500);
   }
 
+  // Drops lists from scans older than the one shown (scans overlap; replies can arrive late).
+  const view = new LibraryView();
+
   async function reload() {
-    clips = await listClips();
+    clips = view.full(await listClips()) ?? clips;
     loaded = true;
   }
 
   onMount(() => {
     const unlisten = [
-      onLibraryChanged((next) => {
+      onLibraryChanged((lib) => {
+        const next = view.full(lib);
+        if (!next) return;
         clips = next;
         if (pendingPath && next.some((c) => c.path === pendingPath)) pendingPath = null;
         if (openPath && openPath !== pendingPath && !next.some((c) => c.path === openPath)) openPath = null;
       }),
       // A long first scan fills the grid in steps; partials arriving after it settled are stale.
-      onLibraryProgress((next) => {
-        const shown = applyProgress(isScanning(), clips, next);
-        if (shown === clips) return;
+      onLibraryProgress((lib) => {
+        const shown = view.partial(isScanning(), lib);
+        if (!shown) return;
         clips = shown;
         loaded = true;
       }),
@@ -156,7 +161,7 @@
 
   async function edited(path: string) {
     pendingPath = path;
-    clips = await listClips();
+    clips = view.full(await listClips()) ?? clips;
     openPath = path;
   }
 

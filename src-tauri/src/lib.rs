@@ -3,6 +3,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod edit;
 pub mod files;
+pub mod gate;
 pub mod library;
 pub mod probe;
 pub mod proc;

@@ -1,6 +1,7 @@
 //! App state and the Tauri commands/events the UI uses.
-//! Events: `library-changed` (Vec<ClipInfo>), `library-progress` (Vec<ClipInfo>, partial list
-//! during a scan), `thumb-ready` ({ path, thumb }).
+//! Events: `library-changed` (Library), `library-progress` (Library, partial list during a
+//! scan), `thumb-ready` ({ path, thumb }). `list_clips` returns a Library too.
+use crate::gate::ScanGate;
 use crate::library::{self, ClipInfo, Index};
 use crate::settings::{self, Settings};
 use crate::thumbs::ThumbQueue;
@@ -13,10 +14,20 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub struct AppState {
     settings: Mutex<Settings>,
-    index: Mutex<Index>,
+    cache: library::ProbeCache,
+    /// Orders concurrent scans; holds the newest published list.
+    scans: Mutex<ScanGate<Vec<ClipInfo>>>,
     thumbs: ThumbQueue,
     watch: Mutex<Option<WatchHandle>>,
     cache_dir: PathBuf,
+}
+
+/// A clip list and the scan generation it comes from. The UI ignores a list older than the
+/// one it shows, since IPC replies and events can arrive out of order.
+#[derive(Clone, Serialize)]
+pub struct Library {
+    generation: u64,
+    clips: Vec<ClipInfo>,
 }
 
 #[derive(Clone, Serialize)]
@@ -37,7 +48,8 @@ pub fn setup(app: &AppHandle) {
     );
     app.manage(AppState {
         settings: Mutex::new(settings::load(&settings::settings_path())),
-        index: Mutex::new(Index::load(&cache_dir.join("index.json"))),
+        cache: library::ProbeCache::new(Index::load(&cache_dir.join("index.json"))),
+        scans: Mutex::new(ScanGate::default()),
         thumbs,
         watch: Mutex::new(None),
         cache_dir,
@@ -49,22 +61,37 @@ pub fn setup(app: &AppHandle) {
 /// Scan all folders, attach cached thumbs, queue missing ones, persist the probe index.
 /// While a long scan runs, partial lists go out as `library-progress` (cached thumbs only) and
 /// the index is saved with each one, so quitting mid-import keeps the probes done so far.
-/// The index is locked only briefly, so rescans after user actions never wait for an import.
-fn refresh(app: &AppHandle) -> Vec<ClipInfo> {
+///
+/// Scans may overlap (an import, a rescan after a rename, the watcher). Each takes a generation;
+/// once a newer scan has published, or the folders changed, an older one reports nothing more,
+/// and it returns the newest published list instead of its own. With `announce`, a list this
+/// scan publishes also goes out as `library-changed`.
+fn refresh(app: &AppHandle, announce: bool) -> Library {
     let state = app.state::<AppState>();
-    let folders = state.settings.lock().unwrap().folders.clone();
+    // Generation and folders are read together, so `set_folders` can't fall between them.
+    let (generation, folders) = {
+        let mut scans = state.scans.lock().unwrap();
+        (scans.start(), state.settings.lock().unwrap().folders.clone())
+    };
     let index_path = state.cache_dir.join("index.json");
     // Thumb lookups per clip path, so each partial only stats clips it hasn't seen yet.
     let mut thumb_of: HashMap<String, Option<String>> = HashMap::new();
-    let mut clips = library::scan(&folders, &state.index, |partial| {
+    let mut clips = library::scan(&folders, &state.cache, |partial| {
+        let _ = state.cache.index.lock().unwrap().save(&index_path);
+        if !state.scans.lock().unwrap().current(generation) {
+            return;
+        }
         let mut partial = partial.to_vec();
         for c in &mut partial {
             c.thumb = thumb_of.entry(c.path.clone()).or_insert_with(|| state.thumbs.existing(c)).clone();
         }
-        let _ = app.emit("library-progress", partial);
-        let _ = state.index.lock().unwrap().save(&index_path);
+        // Checked again under the lock, so no partial follows a newer published list.
+        let scans = state.scans.lock().unwrap();
+        if scans.current(generation) {
+            let _ = app.emit("library-progress", Library { generation, clips: partial });
+        }
     });
-    let _ = state.index.lock().unwrap().save(&index_path);
+    let _ = state.cache.index.lock().unwrap().save(&index_path);
     for c in &mut clips {
         // A thumb seen during this scan still exists; a missing one may have been made meanwhile.
         c.thumb = match thumb_of.get(&c.path) {
@@ -72,10 +99,20 @@ fn refresh(app: &AppHandle) -> Vec<ClipInfo> {
             _ => state.thumbs.existing(c),
         };
     }
-    // Audio-only files have no frame to thumbnail; the UI shows an audio placeholder for them.
-    let missing: Vec<ClipInfo> = clips.iter().filter(|c| c.thumb.is_none() && c.has_video).cloned().collect();
-    state.thumbs.enqueue(&missing);
-    clips
+    let (generation, clips, published) = {
+        let mut scans = state.scans.lock().unwrap();
+        let (generation, clips, published) = scans.finish(generation, clips);
+        if published && announce {
+            let _ = app.emit("library-changed", Library { generation, clips: clips.clone() });
+        }
+        (generation, clips, published)
+    };
+    if published {
+        // Audio-only files have no frame to thumbnail; the UI shows an audio placeholder for them.
+        let missing: Vec<ClipInfo> = clips.iter().filter(|c| c.thumb.is_none() && c.has_video).cloned().collect();
+        state.thumbs.enqueue(&missing);
+    }
+    Library { generation, clips }
 }
 
 fn restart_watcher(app: &AppHandle) {
@@ -85,8 +122,7 @@ fn restart_watcher(app: &AppHandle) {
     let mut slot = state.watch.lock().unwrap();
     *slot = None; // stop the old watcher first
     *slot = watcher::watch(&folders, move || {
-        let clips = refresh(&handle);
-        let _ = handle.emit("library-changed", clips);
+        refresh(&handle, true);
     })
     .ok();
 }
@@ -132,16 +168,26 @@ fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) -> Result<Set
     Ok(s.clone())
 }
 
-/// Rescan now and tell the UI, instead of waiting for the watcher's debounce.
+/// Rescan and tell the UI, instead of waiting for the watcher's debounce. Runs in the
+/// background, so the action that called it returns at once even while an import is probing.
 fn notify_library(app: &AppHandle) {
-    let clips = refresh(app);
-    let _ = app.emit("library-changed", clips);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        refresh(&app, true);
+    });
 }
 
 #[tauri::command]
 pub async fn set_folders(app: AppHandle, folders: Vec<String>) -> Result<Settings, String> {
     blocking(move || {
-        let s = update_settings(&app, |s| s.folders = settings::normalize_folders(folders))?;
+        let s = {
+            // Under the scan lock: no scan reads the old folders after this, and every scan that
+            // did can no longer publish.
+            let state = app.state::<AppState>();
+            let mut scans = state.scans.lock().unwrap();
+            scans.invalidate();
+            update_settings(&app, |s| s.folders = settings::normalize_folders(folders))?
+        };
         allow_assets(&app);
         restart_watcher(&app);
         Ok(s)
@@ -231,8 +277,8 @@ pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn list_clips(app: AppHandle) -> Result<Vec<ClipInfo>, String> {
-    blocking(move || refresh(&app)).await
+pub async fn list_clips(app: AppHandle) -> Result<Library, String> {
+    blocking(move || refresh(&app, false)).await
 }
 
 #[tauri::command]
