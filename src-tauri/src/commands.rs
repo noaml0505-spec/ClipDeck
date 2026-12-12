@@ -74,7 +74,7 @@ fn restart_watcher(app: &AppHandle) {
     .ok();
 }
 
-/// The clip path, if it is an .mp4 directly inside one of the library folders.
+/// The clip path, if it is an .mp4 anywhere under one of the library folders.
 fn clip_path(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let folders = app.state::<AppState>().settings.lock().unwrap().folders.clone();
     let p = PathBuf::from(path);
@@ -93,7 +93,7 @@ fn allow_assets(app: &AppHandle) {
     let scope = app.asset_protocol_scope();
     let _ = scope.allow_directory(&state.cache_dir, true);
     for f in state.settings.lock().unwrap().folders.iter() {
-        let _ = scope.allow_directory(f, false);
+        let _ = scope.allow_directory(f, true);
     }
 }
 

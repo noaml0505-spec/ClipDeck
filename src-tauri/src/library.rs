@@ -406,17 +406,25 @@ mod tests {
     }
 }
 
-/// True if `path` is an .mp4 directly inside one of `folders` (the library is not recursive).
+/// True if `path` is an .mp4 anywhere under one of `folders` (at any depth).
 /// Every command that touches a clip checks this, so the UI can't be used to reach other files.
 pub fn in_folders(path: &Path, folders: &[String]) -> bool {
-    use std::path::Component;
-    if !is_mp4(path) || path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+    if !is_mp4(path) {
         return false;
     }
     let norm = |p: &str| p.trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    let raw = norm(&path.to_string_lossy());
+    // Checked on the raw text: Path::components() silently drops interior `.` segments.
+    if raw.split('\\').any(|seg| seg == ".." || seg == ".") {
+        return false;
+    }
     let Some(parent) = path.parent() else { return false };
     let parent = norm(&parent.to_string_lossy());
-    folders.iter().any(|f| norm(f) == parent)
+    // The separator after the folder keeps `C:\ClipsOther` from matching `C:\Clips`.
+    folders.iter().any(|f| {
+        let f = norm(f);
+        !f.is_empty() && (parent == f || parent.starts_with(&format!("{f}\\")))
+    })
 }
 
 #[cfg(test)]
@@ -433,12 +441,21 @@ mod in_folders_tests {
     }
 
     #[test]
+    fn accepts_clips_in_nested_subfolders() {
+        let folders = vec![r"C:\Clips".to_string()];
+        assert!(in_folders(Path::new(r"C:\Clips\sub\a.mp4"), &folders));
+        assert!(in_folders(Path::new(r"C:\Clips\a\b\c\d.mp4"), &folders));
+    }
+
+    #[test]
     fn rejects_everything_else() {
         let folders = vec![r"C:\Clips".to_string()];
-        assert!(!in_folders(Path::new(r"C:\Clips\sub\a.mp4"), &folders));
         assert!(!in_folders(Path::new(r"C:\Clips\..\Windows\a.mp4"), &folders));
+        assert!(!in_folders(Path::new(r"C:\Clips\.\a.mp4"), &folders));
+        assert!(!in_folders(Path::new(r"C:\Clips\sub\a.mkv"), &folders));
         assert!(!in_folders(Path::new(r"C:\Clips\notes.txt"), &folders));
         assert!(!in_folders(Path::new(r"C:\ClipsOther\a.mp4"), &folders));
+        assert!(!in_folders(Path::new(r"C:\ClipsOther\sub\a.mp4"), &folders));
         assert!(!in_folders(Path::new(r"C:\Windows\a.mp4"), &folders));
         assert!(!in_folders(Path::new(r"C:\Clips\a.mp4"), &[]));
     }
