@@ -146,6 +146,9 @@ button { font: inherit; color: inherit; }
 }
 /* The old 3D flip made the button edge-on under the pointer, so hover flickered and clicks missed.
    This one never moves the hit area: a glass sheen sweeps across instead. */
+@keyframes mv-quarter { to { transform: rotate(90deg); } }
+/* A gear turns one tooth and settles. */
+@keyframes mv-cog { 60% { transform: rotate(75deg); } to { transform: rotate(60deg); } }
 @keyframes mv-sheen { from { background-position: 160% 0; } to { background-position: -60% 0; } }
 @keyframes mv-shake {
   15% { transform: translateX(-4px) rotate(-1.5deg); }

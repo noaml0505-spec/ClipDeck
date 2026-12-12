@@ -2,6 +2,7 @@
   import { getVersion } from '@tauri-apps/api/app';
   import { checkUpdateVerbose, missingFolders, pickFolder, setFolders } from '$lib/api';
   import { flip } from 'svelte/animate';
+  import Slice from './Slice.svelte';
   import { fade, flipDuration, pop, reveal, sheet } from '$lib/motion';
 
   let { folders, onchange, onclose, onupdate }: {
@@ -76,7 +77,7 @@
 
   <section class="about">
     <h3>About</h3>
-    <p class="hint">ClipDeck {version}</p>
+    <p class="hint">ClipDeck <Slice text={version} /></p>
     <button class="add rubber" onclick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</button>
     {#if updateNote}<p class="note" transition:reveal>{updateNote}</p>{/if}
   </section>
@@ -98,7 +99,12 @@
   }
   .add { transition: box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
   .plus:hover:not(:disabled) { animation: mv-jelly 560ms var(--ease-out); }
-  .rubber:hover:not(:disabled) { animation: mv-rubber 560ms var(--ease-out); }
+  /* "Check for updates": a scanning light passes over the button. */
+  .rubber:hover:not(:disabled) {
+    background-image: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.25) 50%, transparent 65%);
+    background-size: 220% 100%;
+    animation: mv-sheen 700ms var(--ease-out);
+  }
   .icon { transition: color var(--dur), transform var(--dur-slow) var(--ease-spring); }
   .icon:hover { transform: rotate(90deg); }
   header { display: flex; align-items: center; justify-content: space-between; }

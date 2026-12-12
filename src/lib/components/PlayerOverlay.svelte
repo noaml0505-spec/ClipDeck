@@ -382,7 +382,9 @@
   .prev:hover:not(:disabled) { animation: mv-nudge-l 520ms var(--ease-out); }
   .next:hover:not(:disabled) { animation: mv-nudge-r 520ms var(--ease-out); }
   .play { transition: transform var(--dur) var(--ease-spring), box-shadow var(--dur) var(--ease-out), scale var(--dur-fast) var(--ease-spring); }
-  .play:hover { animation: mv-heartbeat 700ms var(--ease-out); box-shadow: 0 0 0 6px rgb(231 233 239 / 0.08); }
+  .play:hover { box-shadow: 0 0 0 6px rgb(231 233 239 / 0.08); }
+  /* Play moves forward, the direction the video goes. */
+  .play:hover .ico { animation: mv-nudge-r 520ms var(--ease-out); }
   .title { transition: background-color var(--dur) var(--ease-out); }
   .primary { transition: filter var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
   .primary:hover:not(:disabled) { filter: brightness(1.08); animation: mv-jelly 560ms var(--ease-out), mv-glow 700ms var(--ease-out); }

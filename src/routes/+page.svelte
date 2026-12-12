@@ -346,7 +346,8 @@
     font-size: 10px;
     cursor: pointer;
   }
-  .clear:hover { color: var(--text); background: var(--line); animation: mv-turn 460ms var(--ease-spring); }
+  /* ✕ spins a quarter turn, the way a close button "unscrews". */
+  .clear:hover { color: var(--text); background: var(--line); animation: mv-quarter 460ms var(--ease-spring); }
   /* All: squashes down and pops back up. Favorites: swings like a pendulum, star twirling. */
   .seg button:nth-of-type(1):hover { animation: mv-squash 460ms var(--ease-out); }
   .seg button:nth-of-type(2) { transform-origin: 50% 0; }
@@ -354,7 +355,7 @@
   .seg button:nth-of-type(2):hover .fav-icon:not(.pop) { animation: mv-twirl 560ms var(--ease-spring); }
   .search :global(svg) { transition: transform var(--dur-slow) var(--ease-spring); }
   .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
-  .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 18px; padding-top: 38px; }
+  .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(260px, calc((100% - 3 * 18px) / 4)), 1fr)); gap: 22px 18px; padding-top: 38px; }
   .ghost-thumb, .ghost-line {
     border-radius: 10px;
     background: linear-gradient(100deg, var(--surface) 40%, var(--surface-2) 50%, var(--surface) 60%) 0 0 / 300% 100%;
@@ -391,6 +392,7 @@
   .spacer { flex: 1; }
   .icon { border: 0; background: none; color: var(--muted); padding: 6px; border-radius: 6px; cursor: pointer; display: grid; }
   .icon:hover { color: var(--text); background: var(--surface-2); }
+  .icon:hover svg { animation: mv-cog 600ms var(--ease-out) forwards; }
   .update {
     display: flex;
     align-items: center;

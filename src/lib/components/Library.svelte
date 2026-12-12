@@ -4,6 +4,7 @@
   import { flip } from 'svelte/animate';
   import { fade, flipDuration, pop, shrink } from '$lib/motion';
   import ClipCard from './ClipCard.svelte';
+  import Slice from './Slice.svelte';
 
   let { clips, favorites, onopen, oncontext, onfavorite }: {
     clips: ClipInfo[];
@@ -27,7 +28,7 @@
 
 {#each groups as group (group.label)}
   <section in:fade|global>
-    <h2>{group.label} <span>{group.items.length}</span></h2>
+    <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">
       {#each group.items as { clip, index }, i (clip.path)}
         <div animate:flip={{ duration: flipDuration() }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
@@ -54,7 +55,8 @@
   h2 span { color: var(--muted); font-weight: 400; font-size: 15px; margin-left: 6px; }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    /* At most 4 clips per row: a column is never narrower than a quarter of the row. */
+    grid-template-columns: repeat(auto-fill, minmax(max(260px, calc((100% - 3 * 18px) / 4)), 1fr));
     gap: 22px 18px;
   }
 </style>

@@ -181,7 +181,8 @@
   .primary { transition: filter var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
   .primary:hover:not(:disabled) { filter: brightness(1.08); animation: mv-float 520ms var(--ease-out), mv-glow 700ms var(--ease-out); }
   .chop:hover:not(:disabled) { animation: mv-chop 480ms var(--ease-out); }
-  .skew:hover:not(:disabled) { animation: mv-skew 520ms var(--ease-out); }
+  /* Preview = play forward. */
+  .skew:hover:not(:disabled) { animation: mv-nudge-r 520ms var(--ease-out); }
   .retreat:hover:not(:disabled) { animation: mv-retreat 460ms var(--ease-out); }
   .flip:hover:not(:disabled) {
     background-image: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.28) 50%, transparent 65%), var(--glass-fill);
