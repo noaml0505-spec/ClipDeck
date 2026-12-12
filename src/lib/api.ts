@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
+import { trackScan } from './progress';
 
 /** Mirrors the Rust `ClipInfo` (serialized camelCase). */
 export type ClipInfo = {
@@ -22,8 +23,8 @@ export type Settings = { folders: string[]; favorites: string[] };
 export type EditSpec = { segments: { start: number; end: number }[]; keep: boolean[] };
 
 export const getSettings = () => invoke<Settings>('get_settings');
-export const setFolders = (folders: string[]) => invoke<Settings>('set_folders', { folders });
-export const listClips = () => invoke<ClipInfo[]>('list_clips');
+export const setFolders = (folders: string[]) => trackScan(invoke<Settings>('set_folders', { folders }));
+export const listClips = () => trackScan(invoke<ClipInfo[]>('list_clips'));
 export const readAudioTrack = (path: string, track: number) =>
   invoke<ArrayBuffer>('read_audio_track', { path, track });
 
@@ -46,6 +47,9 @@ export const onEditProgress = (cb: (p: { path: string; ratio: number }) => void)
 
 export const onLibraryChanged = (cb: (clips: ClipInfo[]) => void): Promise<UnlistenFn> =>
   listen<ClipInfo[]>('library-changed', (e) => cb(e.payload));
+/** Partial clip lists sent while a scan is still probing new files. */
+export const onLibraryProgress = (cb: (clips: ClipInfo[]) => void): Promise<UnlistenFn> =>
+  listen<ClipInfo[]>('library-progress', (e) => cb(e.payload));
 export const onThumbReady = (cb: (p: { path: string; thumb: string }) => void): Promise<UnlistenFn> =>
   listen<{ path: string; thumb: string }>('thumb-ready', (e) => cb(e.payload));
 

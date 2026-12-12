@@ -2,10 +2,11 @@
   import '../app.css';
   import { onMount } from 'svelte';
   import {
-    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onThumbReady, renameClip, setFavorite,
+    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite,
     type ClipInfo, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
+  import { applyProgress, isScanning } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
   import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
@@ -76,6 +77,13 @@
         clips = next;
         if (pendingPath && next.some((c) => c.path === pendingPath)) pendingPath = null;
         if (openPath && openPath !== pendingPath && !next.some((c) => c.path === openPath)) openPath = null;
+      }),
+      // A long first scan fills the grid in steps; partials arriving after it settled are stale.
+      onLibraryProgress((next) => {
+        const shown = applyProgress(isScanning(), clips, next);
+        if (shown === clips) return;
+        clips = shown;
+        loaded = true;
       }),
       onThumbReady(({ path, thumb }) => {
         const c = clips.find((x) => x.path === path);

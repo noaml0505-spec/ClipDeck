@@ -1,5 +1,6 @@
 //! App state and the Tauri commands/events the UI uses.
-//! Events: `library-changed` (Vec<ClipInfo>), `thumb-ready` ({ path, thumb }).
+//! Events: `library-changed` (Vec<ClipInfo>), `library-progress` (Vec<ClipInfo>, partial list
+//! during a scan), `thumb-ready` ({ path, thumb }).
 use crate::library::{self, ClipInfo, Index};
 use crate::settings::{self, Settings};
 use crate::thumbs::ThumbQueue;
@@ -45,11 +46,19 @@ pub fn setup(app: &AppHandle) {
 }
 
 /// Scan all folders, attach cached thumbs, queue missing ones, persist the probe index.
+/// While a long scan runs, partial lists go out as `library-progress` (cached thumbs only).
 fn refresh(app: &AppHandle) -> Vec<ClipInfo> {
     let state = app.state::<AppState>();
     let folders = state.settings.lock().unwrap().folders.clone();
     let mut index = state.index.lock().unwrap();
-    let mut clips = library::scan(&folders, &mut index, |_| {});
+    let mut clips = library::scan(&folders, &mut index, |partial| {
+        // Runs with the index locked: only the thumb cache and the event bus are touched here.
+        let mut partial = partial.to_vec();
+        for c in &mut partial {
+            c.thumb = state.thumbs.existing(c);
+        }
+        let _ = app.emit("library-progress", partial);
+    });
     let _ = index.save(&state.cache_dir.join("index.json"));
     drop(index);
     for c in &mut clips {
