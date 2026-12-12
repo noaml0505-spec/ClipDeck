@@ -14,6 +14,10 @@
     onfavorite: (clip: ClipInfo) => void;
   } = $props();
 
+  // Reordering thousands of cards with flip stalls the grid, so big libraries skip the animation.
+  const FLIP_MAX_CLIPS = 300;
+  let animateFlip = $derived(clips.length <= FLIP_MAX_CLIPS);
+
   // Clips arrive newest first; group consecutive clips by day, remembering each clip's index.
   let groups = $derived.by(() => {
     const out: { label: string; items: { clip: ClipInfo; index: number }[] }[] = [];
@@ -31,7 +35,7 @@
     <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">
       {#each group.items as { clip, index }, i (clip.path)}
-        <div animate:flip={{ duration: flipDuration() }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
+        <div animate:flip={{ duration: animateFlip ? flipDuration() : 0 }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
         <ClipCard
           {clip}
           favorite={favorites.has(clip.path.toLowerCase())}
@@ -46,7 +50,16 @@
 {/each}
 
 <style>
-  section + section { margin-top: 36px; }
+  section {
+    /* Skip painting off-screen day groups. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
+    /* Paint containment clips at the padding box: leave room for the card's hover lift and
+       2px ring at the group edges, and cancel it out with a negative margin. */
+    padding: 4px;
+    margin: -4px;
+  }
+  section + section { margin-top: 32px; } /* 36px gap minus the 4px+4px compensation */
   h2 {
     margin: 0 0 14px;
     font: 600 20px/1.2 var(--font-display);
