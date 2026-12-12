@@ -14,7 +14,7 @@
     onfavorite: (clip: ClipInfo) => void;
   } = $props();
 
-  // Reordering thousands of cards with flip stalls the grid, so big libraries skip the animation.
+  // Reordering thousands of cards with flip stalls the grid, so big libraries render without it.
   const FLIP_MAX_CLIPS = 300;
   let animateFlip = $derived(clips.length <= FLIP_MAX_CLIPS);
 
@@ -30,21 +30,34 @@
   });
 </script>
 
+{#snippet card(clip: ClipInfo, index: number)}
+  <ClipCard
+    {clip}
+    favorite={favorites.has(clip.path.toLowerCase())}
+    onopen={() => onopen(index)}
+    oncontext={(e) => oncontext(clip, e)}
+    onfavorite={() => onfavorite(clip)}
+  />
+{/snippet}
+
 {#each groups as group (group.label)}
   <section in:fade|global>
     <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">
-      {#each group.items as { clip, index }, i (clip.path)}
-        <div animate:flip={{ duration: animateFlip ? flipDuration() : 0 }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
-        <ClipCard
-          {clip}
-          favorite={favorites.has(clip.path.toLowerCase())}
-          onopen={() => onopen(index)}
-          oncontext={(e) => oncontext(clip, e)}
-          onfavorite={() => onfavorite(clip)}
-        />
-        </div>
-      {/each}
+      <!-- Two variants: an animate: directive measures every card on each update, even at 0 ms. -->
+      {#if animateFlip}
+        {#each group.items as { clip, index }, i (clip.path)}
+          <div animate:flip={{ duration: flipDuration() }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
+            {@render card(clip, index)}
+          </div>
+        {/each}
+      {:else}
+        {#each group.items as { clip, index }, i (clip.path)}
+          <div in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
+            {@render card(clip, index)}
+          </div>
+        {/each}
+      {/if}
     </div>
   </section>
 {/each}
