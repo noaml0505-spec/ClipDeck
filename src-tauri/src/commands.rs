@@ -49,7 +49,7 @@ fn refresh(app: &AppHandle) -> Vec<ClipInfo> {
     let state = app.state::<AppState>();
     let folders = state.settings.lock().unwrap().folders.clone();
     let mut index = state.index.lock().unwrap();
-    let mut clips = library::scan(&folders, &mut index);
+    let mut clips = library::scan(&folders, &mut index, |_| {});
     let _ = index.save(&state.cache_dir.join("index.json"));
     drop(index);
     for c in &mut clips {

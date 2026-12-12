@@ -2,6 +2,9 @@ use crate::probe::ProbeInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,55 +118,103 @@ fn skip_dir_attrs(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
-pub fn scan(folders: &[String], index: &mut Index) -> Vec<ClipInfo> {
-    scan_with(folders, index, crate::probe::probe)
+pub fn scan(folders: &[String], index: &mut Index, on_partial: impl Fn(&[ClipInfo])) -> Vec<ClipInfo> {
+    scan_with(folders, index, crate::probe::probe, on_partial)
+}
+
+/// While probing, report a partial list after this many new clips or this much time.
+const PARTIAL_EVERY_CLIPS: usize = 100;
+const PARTIAL_EVERY: Duration = Duration::from_millis(750);
+
+/// A collected file the index has no probe for yet.
+struct Unknown {
+    key: String,
+    folder: String,
+    path: PathBuf,
+    size: u64,
+    mtime: i64,
+}
+
+fn clip_info(folder: String, path: &Path, size: u64, mtime: i64, info: ProbeInfo) -> ClipInfo {
+    ClipInfo {
+        name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        folder,
+        path: path.to_string_lossy().to_string(),
+        size,
+        modified_ms: mtime,
+        duration: info.duration,
+        audio_tracks: info.audio_tracks,
+        has_video: info.has_video,
+        thumb: None,
+    }
+}
+
+fn sort_newest_first(clips: &mut [ClipInfo]) {
+    clips.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.name.cmp(&b.name)));
 }
 
 /// Every `.mp4` (any case) at any depth under each folder (hidden/system dirs and reparse
-/// points skipped, overlapping roots deduped), newest first. Probes only unknown files;
-/// a file whose probe fails (e.g. still being written) is skipped this time and not cached.
+/// points skipped, overlapping roots deduped), newest first. Cached clips are known at once;
+/// unknown files are probed on a small thread pool, and a file whose probe fails (e.g. still
+/// being written) is skipped this time and not cached. When anything needs probing,
+/// `on_partial` gets the cached clips first, then the growing list every 100 new clips or
+/// 750 ms; every partial list is sorted like the result. Nothing to probe means no partials.
 pub fn scan_with(
     folders: &[String],
     index: &mut Index,
-    probe: impl Fn(&Path) -> Result<ProbeInfo, String>,
+    probe: impl Fn(&Path) -> Result<ProbeInfo, String> + Sync,
+    on_partial: impl Fn(&[ClipInfo]),
 ) -> Vec<ClipInfo> {
     let mut clips = Vec::new();
+    let mut unknown = Vec::new();
     for (folder, path, meta) in collect_mp4s(folders) {
-        {
-            let path_str = path.to_string_lossy().to_string();
-            let (size, mtime) = (meta.len(), modified_ms(&meta));
-            let key = cache_key(&path_str, size, mtime);
-            let info = match index.entries.get(&key) {
-                Some(info) => *info,
-                None => match probe(&path) {
-                    Ok(info) => {
-                        index.entries.insert(key, info);
-                        info
-                    }
-                    Err(_) => continue,
-                },
-            };
-            clips.push(ClipInfo {
-                name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
-                folder,
-                path: path_str,
-                size,
-                modified_ms: mtime,
-                duration: info.duration,
-                audio_tracks: info.audio_tracks,
-                has_video: info.has_video,
-                thumb: None,
-            });
+        let (size, mtime) = (meta.len(), modified_ms(&meta));
+        let key = cache_key(&path.to_string_lossy(), size, mtime);
+        match index.entries.get(&key) {
+            Some(info) => clips.push(clip_info(folder, &path, size, mtime, *info)),
+            None => unknown.push(Unknown { key, folder, path, size, mtime }),
         }
     }
-    clips.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.name.cmp(&b.name)));
+    if !unknown.is_empty() {
+        sort_newest_first(&mut clips);
+        on_partial(&clips);
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 6).min(unknown.len());
+        let cursor = AtomicUsize::new(0);
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let (tx, cursor, unknown, probe) = (tx.clone(), &cursor, &unknown, &probe);
+                s.spawn(move || {
+                    while let Some(file) = unknown.get(cursor.fetch_add(1, Ordering::Relaxed)) {
+                        if tx.send((file, probe(&file.path))).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            let (mut new_since, mut last) = (0, Instant::now());
+            for (file, result) in rx {
+                let Ok(info) = result else { continue };
+                index.entries.insert(file.key.clone(), info);
+                clips.push(clip_info(file.folder.clone(), &file.path, file.size, file.mtime, info));
+                new_since += 1;
+                if new_since >= PARTIAL_EVERY_CLIPS || last.elapsed() >= PARTIAL_EVERY {
+                    sort_newest_first(&mut clips);
+                    on_partial(&clips);
+                    (new_since, last) = (0, Instant::now());
+                }
+            }
+        });
+    }
+    sort_newest_first(&mut clips);
     clips
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     fn fake(_: &Path) -> Result<ProbeInfo, String> {
         Ok(ProbeInfo { duration: 60.0, audio_tracks: 4, has_video: true })
@@ -176,7 +227,7 @@ mod tests {
     }
 
     fn names_of(folders: &[String]) -> Vec<String> {
-        let mut n: Vec<_> = scan_with(folders, &mut Index::default(), fake).into_iter().map(|c| c.name).collect();
+        let mut n: Vec<_> = scan_with(folders, &mut Index::default(), fake, |_| {}).into_iter().map(|c| c.name).collect();
         n.sort();
         n
     }
@@ -230,7 +281,7 @@ mod tests {
         touch(&d.path().join("sub").join("a.mp4"), 100);
         let root = d.path().to_string_lossy().to_string();
         let folders = vec![root.clone(), d.path().join("sub").to_string_lossy().to_string()];
-        let clips = scan_with(&folders, &mut Index::default(), fake);
+        let clips = scan_with(&folders, &mut Index::default(), fake, |_| {});
         assert_eq!(clips.len(), 1);
         assert_eq!(clips[0].folder, root);
     }
@@ -242,7 +293,7 @@ mod tests {
         touch(&d.path().join("new.mp4"), 3_000);
         touch(&d.path().join("mid.mp4"), 2_000);
         let folders = vec![d.path().to_string_lossy().to_string()];
-        let names: Vec<_> = scan_with(&folders, &mut Index::default(), fake).into_iter().map(|c| c.name).collect();
+        let names: Vec<_> = scan_with(&folders, &mut Index::default(), fake, |_| {}).into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["new", "mid", "old"]);
     }
 
@@ -251,7 +302,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         touch(&d.path().join("a.mp4"), 100);
         let folders = vec![d.path().to_string_lossy().to_string(), "Z:\\nope".to_string()];
-        assert_eq!(scan_with(&folders, &mut Index::default(), fake).len(), 1);
+        assert_eq!(scan_with(&folders, &mut Index::default(), fake, |_| {}).len(), 1);
     }
 
     #[test]
@@ -259,12 +310,12 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         touch(&d.path().join("a.mp4"), 100);
         let folders = vec![d.path().to_string_lossy().to_string()];
-        let calls = Cell::new(0);
-        let counting = |p: &Path| { calls.set(calls.get() + 1); fake(p) };
+        let calls = AtomicUsize::new(0);
+        let counting = |p: &Path| { calls.fetch_add(1, Ordering::SeqCst); fake(p) };
         let mut index = Index::default();
-        scan_with(&folders, &mut index, &counting);
-        let clips = scan_with(&folders, &mut index, &counting);
-        assert_eq!(calls.get(), 1);
+        scan_with(&folders, &mut index, &counting, |_| {});
+        let clips = scan_with(&folders, &mut index, &counting, |_| {});
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(clips[0].audio_tracks, 4);
         assert_eq!(clips[0].duration, 60.0);
     }
@@ -275,9 +326,62 @@ mod tests {
         touch(&d.path().join("a.mp4"), 100);
         let folders = vec![d.path().to_string_lossy().to_string()];
         let mut index = Index::default();
-        assert!(scan_with(&folders, &mut index, |_| Err("busy".into())).is_empty());
+        assert!(scan_with(&folders, &mut index, |_| Err("busy".into()), |_| {}).is_empty());
         assert!(index.entries.is_empty());
-        assert_eq!(scan_with(&folders, &mut index, fake).len(), 1);
+        assert_eq!(scan_with(&folders, &mut index, fake, |_| {}).len(), 1);
+    }
+
+    fn is_newest_first(clips: &[ClipInfo]) -> bool {
+        clips.windows(2).all(|w| w[0].modified_ms >= w[1].modified_ms)
+    }
+
+    #[test]
+    fn scan_reports_cached_then_partials() {
+        let d = tempfile::tempdir().unwrap();
+        touch(&d.path().join("cached.mp4"), 2_000);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let mut index = Index::default();
+        scan_with(&folders, &mut index, fake, |_| {});
+        touch(&d.path().join("old.mp4"), 1_000);
+        touch(&d.path().join("new.mp4"), 3_000);
+        let partials = RefCell::new(Vec::<Vec<ClipInfo>>::new());
+        let clips = scan_with(&folders, &mut index, fake, |c| partials.borrow_mut().push(c.to_vec()));
+        let partials = partials.into_inner();
+        let first: Vec<_> = partials.first().expect("no partial reported").iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(first, vec!["cached"]);
+        let names: Vec<_> = clips.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["new", "cached", "old"]);
+        assert!(partials.iter().all(|p| is_newest_first(p)));
+    }
+
+    #[test]
+    fn scan_reports_nothing_when_all_cached() {
+        let d = tempfile::tempdir().unwrap();
+        touch(&d.path().join("a.mp4"), 100);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let mut index = Index::default();
+        scan_with(&folders, &mut index, fake, |_| {});
+        let calls = Cell::new(0);
+        scan_with(&folders, &mut index, fake, |_| calls.set(calls.get() + 1));
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn scan_probes_in_parallel() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 0..8 {
+            touch(&d.path().join(format!("{i}.mp4")), 100 + i);
+        }
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let slow = |p: &Path| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fake(p)
+        };
+        let start = std::time::Instant::now();
+        let clips = scan_with(&folders, &mut Index::default(), slow, |_| {});
+        let took = start.elapsed();
+        assert_eq!(clips.len(), 8);
+        assert!(took < std::time::Duration::from_millis(1000), "took {took:?}");
     }
 
     #[test]

@@ -121,7 +121,7 @@ mod tests {
         let tx = Mutex::new(tx);
         let f2 = folders.clone();
         let _h = watch(&folders, move || {
-            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default()).into_iter().map(|c| c.name).collect();
+            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
         })
         .unwrap();
