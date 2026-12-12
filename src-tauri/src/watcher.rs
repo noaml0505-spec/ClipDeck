@@ -1,8 +1,12 @@
 //! Watches clip folders recursively. After changes settle — and new files stop growing,
-//! since OBS may still be writing — calls `on_change` so the caller can rescan.
-//! Directory events are forwarded too (a whole folder moved in produces only one).
-use std::path::Path;
-use std::time::Duration;
+//! since OBS may still be writing — calls `on_change` so the caller can rescan, at most once
+//! every `MIN_GAP`. Only events that can change the clip list are forwarded: `.mp4` files, and
+//! extensionless paths (likely folders) being created, removed or renamed, since a whole folder
+//! moved in produces only one event. Anything under a trash, system or dot-named folder below a
+//! watched root is ignored.
+use notify::event::{EventKind, ModifyKind};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// True once the file's size is the same (and > 0) for `checks` consecutive polls.
 /// False if the file disappears.
@@ -25,6 +29,28 @@ pub fn wait_stable(path: &Path, interval: Duration, checks: u32) -> bool {
     }
 }
 
+/// Changes are collected until this much quiet...
+const QUIET: Duration = Duration::from_millis(500);
+/// ...and rescans are at least this far apart (events in between join the next one).
+const MIN_GAP: Duration = Duration::from_secs(2);
+
+/// True for a folder name below a root whose contents never belong in the library.
+fn ignored_dir(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || name.eq_ignore_ascii_case("$RECYCLE.BIN") || name.eq_ignore_ascii_case("System Volume Information")
+}
+
+/// Whether an event of `kind` on `path` (under one of `roots`) can change the clip list.
+fn relevant(roots: &[PathBuf], kind: &EventKind, path: &Path) -> bool {
+    let structural = matches!(kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)));
+    if !(crate::library::is_mp4(path) || (path.extension().is_none() && structural)) {
+        return false;
+    }
+    // Only the part below the root counts: the library itself may sit under a dotted folder.
+    let below = roots.iter().find_map(|r| path.strip_prefix(r).ok()).unwrap_or(Path::new(""));
+    !below.components().any(|c| ignored_dir(c.as_os_str()))
+}
+
 pub struct WatchHandle {
     _watcher: notify::RecommendedWatcher,
 }
@@ -33,14 +59,14 @@ pub struct WatchHandle {
 pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notify::Result<WatchHandle> {
     use notify::Watcher;
     use std::collections::HashSet;
-    use std::path::PathBuf;
-    use std::sync::mpsc;
+    use std::sync::mpsc::{self, RecvTimeoutError};
 
+    let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
     let (tx, rx) = mpsc::channel::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             for p in event.paths {
-                if crate::library::is_mp4(&p) || p.extension().is_none() {
+                if relevant(&roots, &event.kind, &p) {
                     let _ = tx.send(p);
                 }
             }
@@ -53,11 +79,20 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
         }
     }
     std::thread::spawn(move || {
+        let mut last_call: Option<Instant> = None;
         while let Ok(first) = rx.recv() {
             let mut changed: HashSet<PathBuf> = HashSet::from([first]);
-            // Debounce: collect until 500 ms of quiet.
-            while let Ok(p) = rx.recv_timeout(Duration::from_millis(500)) {
-                changed.insert(p);
+            // Debounce: collect until QUIET has passed with no events and MIN_GAP since the last rescan.
+            let not_before = last_call.map(|t| t + MIN_GAP);
+            loop {
+                let gap_left = not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+                match rx.recv_timeout(QUIET.max(gap_left)) {
+                    Ok(p) => {
+                        changed.insert(p);
+                    }
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return, // watcher dropped: no rescan
+                }
             }
             for p in &changed {
                 if crate::library::is_mp4(p) && p.exists() {
@@ -65,6 +100,7 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
                 }
             }
             on_change();
+            last_call = Some(Instant::now());
         }
     });
     Ok(WatchHandle { _watcher: watcher })
@@ -122,7 +158,7 @@ mod tests {
         let tx = Mutex::new(tx);
         let f2 = folders.clone();
         let _h = watch(&folders, move || {
-            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
+            let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
         })
         .unwrap();
@@ -160,12 +196,70 @@ mod tests {
         let tx = Mutex::new(tx);
         let f2 = folders.clone();
         let _h = watch(&folders, move || {
-            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
+            let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
         })
         .unwrap();
         std::fs::copy(&fixture, sub.join("new.mp4")).unwrap();
         wait_for_clip(&rx, "new");
+    }
+
+    #[test]
+    fn forwards_only_events_that_can_change_the_library() {
+        use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
+        let roots = vec![PathBuf::from("C:\\.lib\\Clips")]; // dotted parents above the root are fine
+        let root = |rel: &str| roots[0].join(rel);
+        let (create, remove) = (EventKind::Create(CreateKind::Any), EventKind::Remove(RemoveKind::Any));
+        let (modify, rename) = (EventKind::Modify(ModifyKind::Any), EventKind::Modify(ModifyKind::Name(RenameMode::To)));
+        assert!(relevant(&roots, &modify, &root("a.mp4")));
+        assert!(relevant(&roots, &create, &root("sub\\B.MP4")));
+        assert!(relevant(&roots, &create, &root("batch")));
+        assert!(relevant(&roots, &remove, &root("batch")));
+        assert!(relevant(&roots, &rename, &root("batch")));
+        assert!(!relevant(&roots, &modify, &root("batch")), "directory/extensionless modify");
+        assert!(!relevant(&roots, &modify, &root("LOCK")));
+        assert!(!relevant(&roots, &create, &root("a.mkv")));
+        assert!(!relevant(&roots, &create, &root("a.mp4.clipdeck-tmp")));
+        assert!(!relevant(&roots, &create, &root("$RECYCLE.BIN\\S-1-5\\$R1.mp4")));
+        assert!(!relevant(&roots, &create, &root("$Recycle.Bin")));
+        assert!(!relevant(&roots, &create, &root("System Volume Information\\x.mp4")));
+        assert!(!relevant(&roots, &create, &root(".cache\\x.mp4")));
+        assert!(!relevant(&roots, &create, &root("sub\\.git")));
+    }
+
+    #[test]
+    fn watcher_ignores_trash_dot_dirs_and_extensionless_writes() {
+        let watched = tempfile::tempdir().unwrap();
+        let (trash, dot) = (watched.path().join("$RECYCLE.BIN"), watched.path().join(".cache"));
+        std::fs::create_dir(&trash).unwrap();
+        std::fs::create_dir(&dot).unwrap();
+        let lock = watched.path().join("LOCK");
+        std::fs::write(&lock, b"x").unwrap();
+        let folders = vec![watched.path().to_string_lossy().to_string()];
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(()); }).unwrap();
+        std::fs::write(trash.join("$R1.mp4"), b"x").unwrap();
+        std::fs::write(dot.join("x.mp4"), b"x").unwrap();
+        std::fs::OpenOptions::new().append(true).open(&lock).unwrap().write_all(b"more").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(2500)).is_err(), "ignored events triggered a rescan");
+        // The watcher is still alive: a real clip does trigger one.
+        std::fs::write(watched.path().join("real.mp4"), b"x").unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).expect("no rescan for a real clip");
+    }
+
+    #[test]
+    fn watcher_spaces_rescans_at_least_two_seconds_apart() {
+        let watched = tempfile::tempdir().unwrap();
+        let folders = vec![watched.path().to_string_lossy().to_string()];
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(Instant::now()); }).unwrap();
+        std::fs::write(watched.path().join("a.mp4"), b"x").unwrap();
+        let first = rx.recv_timeout(Duration::from_secs(5)).expect("no first rescan");
+        std::fs::write(watched.path().join("b.mp4"), b"x").unwrap();
+        let second = rx.recv_timeout(Duration::from_secs(8)).expect("no second rescan");
+        assert!(second - first >= MIN_GAP, "rescans {:?} apart", second - first);
     }
 
     #[test]
@@ -180,7 +274,7 @@ mod tests {
         let tx = Mutex::new(tx);
         let f2 = folders.clone();
         let _h = watch(&folders, move || {
-            let names: Vec<String> = crate::library::scan(&f2, &mut Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
+            let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
         })
         .unwrap();

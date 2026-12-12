@@ -6,6 +6,7 @@ use crate::settings::{self, Settings};
 use crate::thumbs::ThumbQueue;
 use crate::watcher::{self, WatchHandle};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -46,23 +47,30 @@ pub fn setup(app: &AppHandle) {
 }
 
 /// Scan all folders, attach cached thumbs, queue missing ones, persist the probe index.
-/// While a long scan runs, partial lists go out as `library-progress` (cached thumbs only).
+/// While a long scan runs, partial lists go out as `library-progress` (cached thumbs only) and
+/// the index is saved with each one, so quitting mid-import keeps the probes done so far.
+/// The index is locked only briefly, so rescans after user actions never wait for an import.
 fn refresh(app: &AppHandle) -> Vec<ClipInfo> {
     let state = app.state::<AppState>();
     let folders = state.settings.lock().unwrap().folders.clone();
-    let mut index = state.index.lock().unwrap();
-    let mut clips = library::scan(&folders, &mut index, |partial| {
-        // Runs with the index locked: only the thumb cache and the event bus are touched here.
+    let index_path = state.cache_dir.join("index.json");
+    // Thumb lookups per clip path, so each partial only stats clips it hasn't seen yet.
+    let mut thumb_of: HashMap<String, Option<String>> = HashMap::new();
+    let mut clips = library::scan(&folders, &state.index, |partial| {
         let mut partial = partial.to_vec();
         for c in &mut partial {
-            c.thumb = state.thumbs.existing(c);
+            c.thumb = thumb_of.entry(c.path.clone()).or_insert_with(|| state.thumbs.existing(c)).clone();
         }
         let _ = app.emit("library-progress", partial);
+        let _ = state.index.lock().unwrap().save(&index_path);
     });
-    let _ = index.save(&state.cache_dir.join("index.json"));
-    drop(index);
+    let _ = state.index.lock().unwrap().save(&index_path);
     for c in &mut clips {
-        c.thumb = state.thumbs.existing(c);
+        // A thumb seen during this scan still exists; a missing one may have been made meanwhile.
+        c.thumb = match thumb_of.get(&c.path) {
+            Some(Some(t)) => Some(t.clone()),
+            _ => state.thumbs.existing(c),
+        };
     }
     // Audio-only files have no frame to thumbnail; the UI shows an audio placeholder for them.
     let missing: Vec<ClipInfo> = clips.iter().filter(|c| c.thumb.is_none() && c.has_video).cloned().collect();

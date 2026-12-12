@@ -128,8 +128,8 @@ mod tests {
     fn queue_generates_and_notifies() {
         let d = tempfile::tempdir().unwrap();
         let path = make_clip(d.path(), "a.mp4", 1, 1);
-        let mut idx = crate::library::Index::default();
-        let clips = crate::library::scan(&[d.path().to_string_lossy().to_string()], &mut idx, |_| {});
+        let idx = Mutex::new(crate::library::Index::default());
+        let clips = crate::library::scan(&[d.path().to_string_lossy().to_string()], &idx, |_| {});
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
         let q = ThumbQueue::start(d.path().join("cache"), 2, Box::new(move |p, t| tx.lock().unwrap().send((p, t)).unwrap()));
