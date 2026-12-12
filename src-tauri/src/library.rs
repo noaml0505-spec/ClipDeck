@@ -1,7 +1,7 @@
 use crate::probe::ProbeInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,11 +70,57 @@ pub fn is_mp4(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
 }
 
+/// Every `.mp4` at any depth under `folders`: (root folder, path, metadata). Skips symlinks,
+/// hidden/system directories and reparse points; unreadable dirs are ignored. Each path appears
+/// once (case-insensitive); the first root that reaches it wins.
+pub fn collect_mp4s(folders: &[String]) -> Vec<(String, PathBuf, std::fs::Metadata)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for folder in folders {
+        let mut stack = vec![PathBuf::from(folder)];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if ft.is_dir() {
+                    let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+                    if skip_dir_attrs(&meta) {
+                        continue;
+                    }
+                    stack.push(path);
+                } else if ft.is_file() && is_mp4(&path) {
+                    let Ok(meta) = entry.metadata() else { continue };
+                    if seen.insert(path.to_string_lossy().to_lowercase()) {
+                        out.push((folder.clone(), path, meta));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn skip_dir_attrs(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & (0x2 | 0x4 | 0x400) != 0
+}
+
+#[cfg(not(windows))]
+fn skip_dir_attrs(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
 pub fn scan(folders: &[String], index: &mut Index) -> Vec<ClipInfo> {
     scan_with(folders, index, crate::probe::probe)
 }
 
-/// `*.mp4` (any case) directly inside each folder, newest first. Probes only unknown files;
+/// Every `.mp4` (any case) at any depth under each folder (hidden/system dirs and reparse
+/// points skipped, overlapping roots deduped), newest first. Probes only unknown files;
 /// a file whose probe fails (e.g. still being written) is skipped this time and not cached.
 pub fn scan_with(
     folders: &[String],
@@ -82,14 +128,8 @@ pub fn scan_with(
     probe: impl Fn(&Path) -> Result<ProbeInfo, String>,
 ) -> Vec<ClipInfo> {
     let mut clips = Vec::new();
-    for folder in folders {
-        let Ok(entries) = std::fs::read_dir(folder) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() || !is_mp4(&path) {
-                continue;
-            }
+    for (folder, path, meta) in collect_mp4s(folders) {
+        {
             let path_str = path.to_string_lossy().to_string();
             let (size, mtime) = (meta.len(), modified_ms(&meta));
             let key = cache_key(&path_str, size, mtime);
@@ -105,7 +145,7 @@ pub fn scan_with(
             };
             clips.push(ClipInfo {
                 name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
-                folder: folder.clone(),
+                folder,
                 path: path_str,
                 size,
                 modified_ms: mtime,
@@ -135,18 +175,64 @@ mod tests {
         f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
     }
 
+    fn names_of(folders: &[String]) -> Vec<String> {
+        let mut n: Vec<_> = scan_with(folders, &mut Index::default(), fake).into_iter().map(|c| c.name).collect();
+        n.sort();
+        n
+    }
+    fn run(args: &[&str]) {
+        let out = std::process::Command::new(args[0]).args(&args[1..]).output().unwrap();
+        assert!(out.status.success(), "{:?} failed: {:?}", args, out);
+    }
+
     #[test]
-    fn scan_finds_mp4_case_insensitive_non_recursive() {
+    fn scan_finds_mp4_at_any_depth() {
         let d = tempfile::tempdir().unwrap();
         touch(&d.path().join("a.mp4"), 100);
         touch(&d.path().join("B.MP4"), 100);
         touch(&d.path().join("c.mkv"), 100);
-        std::fs::create_dir(d.path().join("sub")).unwrap();
+        std::fs::create_dir_all(d.path().join("sub").join("deeper")).unwrap();
         touch(&d.path().join("sub").join("d.mp4"), 100);
+        touch(&d.path().join("sub").join("deeper").join("e.mp4"), 100);
         let folders = vec![d.path().to_string_lossy().to_string()];
-        let mut names: Vec<_> = scan_with(&folders, &mut Index::default(), fake).into_iter().map(|c| c.name).collect();
-        names.sort();
-        assert_eq!(names, vec!["B", "a"]);
+        assert_eq!(names_of(&folders), vec!["B", "a", "d", "e"]);
+    }
+
+    #[test]
+    fn scan_skips_hidden_and_system_dirs() {
+        let d = tempfile::tempdir().unwrap();
+        let (hid, sys) = (d.path().join("hid"), d.path().join("sys"));
+        std::fs::create_dir(&hid).unwrap();
+        std::fs::create_dir(&sys).unwrap();
+        touch(&hid.join("x.mp4"), 100);
+        touch(&sys.join("y.mp4"), 100);
+        touch(&d.path().join("a.mp4"), 100);
+        run(&["attrib", "+h", hid.to_str().unwrap()]);
+        run(&["attrib", "+s", sys.to_str().unwrap()]);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        assert_eq!(names_of(&folders), vec!["a"]);
+    }
+
+    #[test]
+    fn scan_skips_junctions() {
+        let d = tempfile::tempdir().unwrap();
+        touch(&d.path().join("a.mp4"), 100);
+        let link = d.path().join("loop");
+        run(&["cmd", "/c", "mklink", "/J", link.to_str().unwrap(), d.path().to_str().unwrap()]);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        assert_eq!(names_of(&folders), vec!["a"]);
+    }
+
+    #[test]
+    fn scan_dedupes_overlapping_folders() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("sub")).unwrap();
+        touch(&d.path().join("sub").join("a.mp4"), 100);
+        let root = d.path().to_string_lossy().to_string();
+        let folders = vec![root.clone(), d.path().join("sub").to_string_lossy().to_string()];
+        let clips = scan_with(&folders, &mut Index::default(), fake);
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].folder, root);
     }
 
     #[test]
