@@ -1,8 +1,9 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app';
-  import { checkUpdateVerbose, missingFolders, pickFolder, setFolders } from '$lib/api';
+  import { checkUpdateVerbose, getSettings, missingFolders, pickFolder, setAutostart, setBackground, setFolders } from '$lib/api';
   import { flip } from 'svelte/animate';
   import Slice from './Slice.svelte';
+  import Switch from './Switch.svelte';
   import { fade, flipDuration, pop, reveal, sheet } from '$lib/motion';
 
   let { folders, onchange, onclose, onupdate }: {
@@ -52,6 +53,30 @@
     const f = await pickFolder();
     if (f) save([...folders, f]);
   }
+
+  let background = $state(true);
+  let autostart = $state(false);
+  let loaded = $state(false);
+  let backgroundError = $state('');
+  getSettings().then((s) => {
+    background = s.keepRunningInBackground;
+    autostart = s.startWithWindows;
+    loaded = true;
+  }, () => {});
+
+  /** Apply a switch; on failure put it back to what ClipDeck actually has. */
+  async function applySwitch(apply: () => Promise<{ keepRunningInBackground: boolean; startWithWindows: boolean }>) {
+    try {
+      const s = await apply();
+      backgroundError = '';
+      background = s.keepRunningInBackground;
+      autostart = s.startWithWindows;
+    } catch (e) {
+      backgroundError = `${e}`;
+      const s = await getSettings().catch(() => null);
+      if (s) { background = s.keepRunningInBackground; autostart = s.startWithWindows; }
+    }
+  }
 </script>
 
 <div class="backdrop" onclick={onclose} role="presentation" transition:fade></div>
@@ -76,6 +101,18 @@
   {#if error}<p class="error" transition:reveal>{error}</p>{/if}
 
   <section class="about">
+    <h3>Background</h3>
+    <p class="hint">In the background ClipDeck sits in the tray and notes which game each new clip is from.</p>
+    <div class="switches">
+      <Switch label="Keep running in the background when closed" bind:checked={background} disabled={!loaded}
+        onchange={(on) => applySwitch(() => setBackground(on))} />
+      <Switch label="Start with Windows" bind:checked={autostart} disabled={!loaded}
+        onchange={(on) => applySwitch(() => setAutostart(on))} />
+    </div>
+    {#if backgroundError}<p class="error" transition:reveal>{backgroundError}</p>{/if}
+  </section>
+
+  <section class="about">
     <h3>About</h3>
     <p class="hint">ClipDeck <Slice text={version} /></p>
     <button class="add rubber" onclick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</button>
@@ -93,6 +130,7 @@
     width: min(460px, 92vw);
     z-index: 21;
     padding: 20px 22px;
+    overflow-y: auto;
     background: var(--glass-fill), rgb(20 22 30 / 0.6);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-rim);
@@ -137,6 +175,7 @@
   .about { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); }
   h3 { margin: 0; font: 600 14px var(--font-display); }
   .about .hint { margin: 4px 0 10px; }
+  .switches { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
   .add:disabled { opacity: 0.6; cursor: default; }
   .note { margin: 10px 0 0; color: var(--muted); font-size: 13px; user-select: text; }
 </style>

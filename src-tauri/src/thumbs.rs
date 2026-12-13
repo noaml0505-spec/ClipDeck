@@ -90,6 +90,15 @@ impl ThumbQueue {
         drop(q);
         self.shared.wake.notify_all();
     }
+
+    /// Drop every queued clip (ones already being generated finish).
+    pub fn clear(&self) {
+        let mut q = self.shared.queue.lock().unwrap();
+        let (pending, keys) = &mut *q;
+        for clip in pending.drain(..) {
+            keys.remove(&clip.key());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -138,5 +147,22 @@ mod tests {
         assert_eq!(p, path.to_string_lossy());
         assert!(Path::new(&t).exists());
         assert_eq!(q.existing(&clips[0]), Some(t));
+    }
+
+    #[test]
+    fn clear_drops_queued_clips() {
+        let d = tempfile::tempdir().unwrap();
+        make_clip(d.path(), "a.mp4", 1, 1);
+        let idx = crate::library::ProbeCache::default();
+        let clips = crate::library::scan(&[d.path().to_string_lossy().to_string()], &idx, |_| {});
+        // No workers, so the queue only changes through enqueue/clear.
+        let shared = Arc::new(Shared { queue: Mutex::new((VecDeque::new(), HashSet::new())), wake: Condvar::new() });
+        let q = ThumbQueue { shared, cache_dir: d.path().join("cache") };
+        q.enqueue(&clips);
+        assert_eq!(q.shared.queue.lock().unwrap().0.len(), 1);
+        q.clear();
+        assert!(q.shared.queue.lock().unwrap().0.is_empty());
+        q.enqueue(&clips); // can be queued again later
+        assert_eq!(q.shared.queue.lock().unwrap().0.len(), 1);
     }
 }

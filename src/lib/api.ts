@@ -22,14 +22,21 @@ export type ClipInfo = {
 
 export type GameSource = 'manual' | 'detected' | 'folder' | 'none';
 
-export type Settings = { folders: string[]; favorites: string[] };
+export type Settings = {
+  folders: string[];
+  favorites: string[];
+  keepRunningInBackground: boolean;
+  startWithWindows: boolean;
+};
 
 /** Parts to keep (seconds, in order, joined back to back) plus one keep-flag per stem (layoutFor order). */
 export type EditSpec = { segments: { start: number; end: number }[]; keep: boolean[] };
 
 export const getSettings = () => invoke<Settings>('get_settings');
 export const setFolders = (folders: string[]) => trackScan(invoke<Settings>('set_folders', { folders }));
-export const listClips = () => trackScan(invoke<Library>('list_clips'));
+export const setBackground = (on: boolean) => invoke<Settings>('set_background', { on });
+export const setAutostart = (on: boolean) => invoke<Settings>('set_autostart', { on });
+export const listClips =() => trackScan(invoke<Library>('list_clips'));
 export const readAudioTrack = (path: string, track: number) =>
   invoke<ArrayBuffer>('read_audio_track', { path, track });
 

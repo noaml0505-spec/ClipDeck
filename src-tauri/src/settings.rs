@@ -1,12 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub folders: Vec<String>,
     /// Favorite clips by full path.
     pub favorites: Vec<String>,
+    /// Closing the window keeps ClipDeck in the tray (for save-time game detection).
+    pub keep_running_in_background: bool,
+    /// Start (in the tray) when Windows starts.
+    pub start_with_windows: bool,
+}
+
+/// Manual so settings files from before these fields existed load with the right defaults.
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { folders: Vec::new(), favorites: Vec::new(), keep_running_in_background: true, start_with_windows: false }
+    }
 }
 
 /// `%APPDATA%\ClipDeck\settings.json`
@@ -78,7 +89,7 @@ mod tests {
     fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("s.json");
-        let s = Settings { folders: vec!["C:\\a".into(), "D:\\קליפים".into()], favorites: vec!["C:\\a\\x.mp4".into()] };
+        let s = Settings { folders: vec!["C:\\a".into(), "D:\\קליפים".into()], favorites: vec!["C:\\a\\x.mp4".into()], ..Default::default() };
         save(&p, &s).unwrap();
         assert_eq!(load(&p), s);
     }
@@ -91,6 +102,17 @@ mod tests {
         let s = load(&p);
         assert_eq!(s.folders, vec!["C:\\a".to_string()]);
         assert!(s.favorites.is_empty());
+    }
+
+    #[test]
+    fn settings_defaults_keep_running_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"folders":[],"favorites":[]}"#).unwrap();
+        let s = load(&p);
+        assert!(s.keep_running_in_background);
+        assert!(!s.start_with_windows);
+        assert!(default_settings().keep_running_in_background);
     }
 
     #[test]

@@ -314,7 +314,10 @@ fn restart_watcher(app: &AppHandle) {
     *slot = watcher::watch(
         &folders,
         move || {
-            refresh(&handle, true);
+            // Windowless (tray) mode stays light; reopening the window runs a full refresh.
+            if crate::has_window(&handle) {
+                refresh(&handle, true);
+            }
         },
         move |path| on_clip_created(&created, path),
     )
@@ -360,6 +363,56 @@ fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) -> Result<Set
     f(&mut s);
     settings::save(&settings::settings_path(), &s).map_err(|e| e.to_string())?;
     Ok(s.clone())
+}
+
+/// Whether closing the last window keeps ClipDeck running in the tray.
+pub fn keep_running_in_background(app: &AppHandle) -> bool {
+    app.try_state::<AppState>().is_some_and(|s| s.settings.lock().unwrap().keep_running_in_background)
+}
+
+/// The main window was closed: drop queued thumbnails, nobody is there to see them.
+pub fn window_closed(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.thumbs.clear();
+    }
+}
+
+/// Switches Windows autostart with `toggle`; the setting changes only if that worked.
+pub fn apply_autostart(
+    s: &mut Settings,
+    on: bool,
+    toggle: impl FnOnce(bool) -> Result<(), String>,
+) -> Result<(), String> {
+    toggle(on)?;
+    s.start_with_windows = on;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_background(app: AppHandle, on: bool) -> Result<Settings, String> {
+    blocking(move || update_settings(&app, |s| s.keep_running_in_background = on)).await?
+}
+
+#[tauri::command]
+pub async fn set_autostart(app: AppHandle, on: bool) -> Result<Settings, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    blocking(move || {
+        let launcher = app.autolaunch();
+        let toggle = |on: bool| {
+            if on {
+                launcher.enable()
+            } else if launcher.is_enabled().unwrap_or(true) {
+                launcher.disable()
+            } else {
+                Ok(())
+            }
+            .map_err(|e| format!("Couldn't change Start with Windows: {e}"))
+        };
+        let mut outcome = Ok(());
+        let s = update_settings(&app, |s| outcome = apply_autostart(s, on, toggle))?;
+        outcome.map(|()| s)
+    })
+    .await?
 }
 
 /// Rescan and tell the UI, instead of waiting for the watcher's debounce. Runs in the
@@ -563,6 +616,18 @@ mod tests {
         assert!(should_detect(Path::new("C:\\Clips\\Replay.mp4"), &recent, now));
         // Entries expire after RECENT_TTL.
         assert!(should_detect(Path::new("C:\\Clips\\a_edit.mp4"), &recent, now + RECENT_TTL + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn autostart_setting_follows_only_a_successful_switch() {
+        let mut s = Settings::default();
+        assert!(apply_autostart(&mut s, true, |on| if on { Ok(()) } else { Err("no".into()) }).is_ok());
+        assert!(s.start_with_windows);
+        // Turning it off fails: the setting stays on, matching the registry.
+        assert_eq!(apply_autostart(&mut s, false, |_| Err("denied".into())), Err("denied".to_string()));
+        assert!(s.start_with_windows);
+        assert!(apply_autostart(&mut s, false, |on| if on { Err("no".into()) } else { Ok(()) }).is_ok());
+        assert!(!s.start_with_windows);
     }
 
     #[test]

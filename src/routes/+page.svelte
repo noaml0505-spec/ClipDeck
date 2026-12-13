@@ -19,7 +19,7 @@
   import Welcome from '$lib/components/Welcome.svelte';
 
   let clips = $state<ClipInfo[]>([]);
-  let settings = $state<Settings>({ folders: [], favorites: [] });
+  let settings = $state<Settings>({ folders: [], favorites: [], keepRunningInBackground: true, startWithWindows: false });
   let loaded = $state(false);
   let query = $state('');
   let favoritesOnly = $state(false);
