@@ -54,8 +54,9 @@ pub fn current() -> Option<Foreground> {
 
 /// `None` = store nothing, `Some(None)` = Not a game, `Some(Some(name))` = that game.
 pub fn detect(cat: &Catalog, fg: &Foreground, known: &[String]) -> Option<Option<String>> {
-    let mut pool: Vec<String> = known.to_vec();
-    pool.extend(cat.names());
+    // Steam/Epic names first, so their spelling wins over the first one seen in a tag.
+    let mut pool: Vec<String> = cat.names();
+    pool.extend_from_slice(known);
     let canonical = |name: String| match_known(&name, &pool).unwrap_or(name);
 
     if let Some(exe) = &fg.exe {
@@ -116,6 +117,22 @@ mod tests {
             detect(&cat, &fg(Some(r"C:\g\somegame.exe"), None), &known),
             Some(Some("Some Game".to_string()))
         );
+    }
+
+    #[test]
+    fn detect_prefers_catalog_name_over_known() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(
+            t.path().join("a.item"),
+            r#"{"DisplayName":"Fortnite","InstallLocation":"C:\\Epic\\Fortnite"}"#,
+        )
+        .unwrap();
+        let cat = Catalog::from_roots(&[], t.path());
+        // A name first seen as a manual tag, spelled differently from the Epic display name.
+        let known = vec!["fort nite".to_string()];
+        let exe = r"C:\Epic\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe";
+        assert_eq!(detect(&cat, &fg(Some(exe), None), &known), Some(Some("Fortnite".to_string())));
+        assert_eq!(detect(&cat, &fg(None, Some("FORTNITE")), &known), Some(Some("Fortnite".to_string())));
     }
 
     #[test]

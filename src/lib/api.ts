@@ -15,7 +15,12 @@ export type ClipInfo = {
   /** False for audio-only .mp4 files. */
   hasVideo: boolean;
   thumb: string | null;
+  /** Display name of the clip's game; null = "Not a game" (manual/detected) or Untagged ('none'). */
+  game: string | null;
+  gameSource: GameSource;
 };
+
+export type GameSource = 'manual' | 'detected' | 'folder' | 'none';
 
 export type Settings = { folders: string[]; favorites: string[] };
 
@@ -31,7 +36,10 @@ export const readAudioTrack = (path: string, track: number) =>
 export const setFavorite = (path: string, on: boolean) => invoke<Settings>('set_favorite', { path, on });
 export const renameClip = (path: string, name: string) => invoke<string>('rename_clip', { path, name });
 export const deleteClip = (path: string) => invoke<void>('delete_clip', { path });
-export const copyClip = (path: string) => invoke<void>('copy_clip', { path });
+/** Tag clips by hand (`game` null = Not a game); `clear` returns them to automatic tagging. */
+export const setGame = (paths: string[], game: string | null, clear = false) =>
+  invoke<void>('set_game', { paths, game, clear });
+export const copyClip =(path: string) => invoke<void>('copy_clip', { path });
 export const editClip = (path: string, spec: EditSpec, replace: boolean) =>
   invoke<string>('edit_clip', { path, spec, replace });
 export const exportAudio = (path: string, tracks: number[]) => invoke<string>('export_audio', { path, tracks });

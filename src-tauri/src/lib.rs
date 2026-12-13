@@ -45,6 +45,7 @@ pub fn run() {
             commands::set_favorite,
             commands::rename_clip,
             commands::delete_clip,
+            commands::set_game,
             commands::copy_clip,
             commands::edit_clip,
             commands::export_audio,

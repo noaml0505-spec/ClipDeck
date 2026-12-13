@@ -3,7 +3,8 @@
 //! every `MIN_GAP`. Only events that can change the clip list are forwarded: `.mp4` files, and
 //! extensionless paths (likely folders) being created, removed or renamed, since a whole folder
 //! moved in produces only one event. Anything under a trash, system or dot-named folder below a
-//! watched root is ignored.
+//! watched root is ignored. Newly created clips are also reported at once to `on_created`
+//! (save-time game detection).
 use notify::event::{EventKind, ModifyKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -51,12 +52,31 @@ fn relevant(roots: &[PathBuf], kind: &EventKind, path: &Path) -> bool {
     !below.components().any(|c| ignored_dir(c.as_os_str()))
 }
 
+/// A file created this long ago or less counts as new.
+const FRESH: Duration = Duration::from_secs(5);
+
+/// Whether `path` was created just now. Windows reports a file moved in from another folder as
+/// a create too, but a move keeps the file's creation time, so an old one means "moved in".
+fn freshly_created(path: &Path) -> bool {
+    let Ok(created) = std::fs::metadata(path).and_then(|m| m.created()) else { return false };
+    // A creation time in the future (clock skew) counts as new.
+    std::time::SystemTime::now().duration_since(created).map_or(true, |age| age <= FRESH)
+}
+
 pub struct WatchHandle {
     _watcher: notify::RecommendedWatcher,
 }
 
 /// Dropping the handle stops watching (and ends the debounce thread).
-pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notify::Result<WatchHandle> {
+///
+/// `on_created` is called on the notify thread, at once (before any debounce or stability
+/// wait), for each `.mp4` path of a **Create** event whose file was created just now — a file
+/// renamed or moved in (which keeps its creation time) does not count. It must return quickly.
+pub fn watch(
+    folders: &[String],
+    on_change: impl Fn() + Send + 'static,
+    on_created: impl Fn(PathBuf) + Send + 'static,
+) -> notify::Result<WatchHandle> {
     use notify::Watcher;
     use std::collections::HashSet;
     use std::sync::mpsc::{self, RecvTimeoutError};
@@ -67,6 +87,9 @@ pub fn watch(folders: &[String], on_change: impl Fn() + Send + 'static) -> notif
         if let Ok(event) = res {
             for p in event.paths {
                 if relevant(&roots, &event.kind, &p) {
+                    if matches!(event.kind, EventKind::Create(_)) && crate::library::is_mp4(&p) && freshly_created(&p) {
+                        on_created(p.clone());
+                    }
                     let _ = tx.send(p);
                 }
             }
@@ -160,7 +183,7 @@ mod tests {
         let _h = watch(&folders, move || {
             let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
-        })
+        }, |_| {})
         .unwrap();
         let dest = watched.path().join("new clip.mp4");
         std::fs::copy(&fixture, &dest).unwrap();
@@ -198,7 +221,7 @@ mod tests {
         let _h = watch(&folders, move || {
             let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
-        })
+        }, |_| {})
         .unwrap();
         std::fs::copy(&fixture, sub.join("new.mp4")).unwrap();
         wait_for_clip(&rx, "new");
@@ -238,7 +261,7 @@ mod tests {
         let folders = vec![watched.path().to_string_lossy().to_string()];
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(()); }).unwrap();
+        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(()); }, |_| {}).unwrap();
         std::fs::write(trash.join("$R1.mp4"), b"x").unwrap();
         std::fs::write(dot.join("x.mp4"), b"x").unwrap();
         std::fs::OpenOptions::new().append(true).open(&lock).unwrap().write_all(b"more").unwrap();
@@ -254,12 +277,42 @@ mod tests {
         let folders = vec![watched.path().to_string_lossy().to_string()];
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(Instant::now()); }).unwrap();
+        let _h = watch(&folders, move || { let _ = tx.lock().unwrap().send(Instant::now()); }, |_| {}).unwrap();
         std::fs::write(watched.path().join("a.mp4"), b"x").unwrap();
         let first = rx.recv_timeout(Duration::from_secs(5)).expect("no first rescan");
         std::fs::write(watched.path().join("b.mp4"), b"x").unwrap();
         let second = rx.recv_timeout(Duration::from_secs(8)).expect("no second rescan");
         assert!(second - first >= MIN_GAP, "rescans {:?} apart", second - first);
+    }
+
+    #[test]
+    fn watcher_on_created_fires_for_create_only() {
+        let outside = tempfile::tempdir().unwrap();
+        let moved = outside.path().join("moved.mp4");
+        std::fs::write(&moved, b"x").unwrap();
+        {
+            // A clip being moved in was recorded earlier: it keeps that creation time.
+            use std::os::windows::fs::FileTimesExt;
+            let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+            let f = std::fs::OpenOptions::new().write(true).open(&moved).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_created(old).set_modified(old)).unwrap();
+        }
+        // Same volume as `outside` (both in %TEMP%), so the move below is a rename, not a copy.
+        let watched = tempfile::tempdir().unwrap();
+        let folders = vec![watched.path().to_string_lossy().to_string()];
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let _h = watch(&folders, || {}, move |p| {
+            let _ = tx.lock().unwrap().send(p);
+        })
+        .unwrap();
+        std::fs::rename(&moved, watched.path().join("moved.mp4")).unwrap();
+        std::fs::write(watched.path().join("notes.txt"), b"x").unwrap();
+        let new = watched.path().join("new.mp4");
+        std::fs::write(&new, b"x").unwrap();
+        let first = rx.recv_timeout(Duration::from_secs(5)).expect("on_created not called for a new clip");
+        assert_eq!(first, new, "only the newly created clip counts");
+        assert!(rx.recv_timeout(Duration::from_millis(1500)).is_err(), "on_created fired more than once");
     }
 
     #[test]
@@ -276,7 +329,7 @@ mod tests {
         let _h = watch(&folders, move || {
             let names: Vec<String> = crate::library::scan(&f2, &Default::default(), |_| {}).into_iter().map(|c| c.name).collect();
             tx.lock().unwrap().send(names).unwrap();
-        })
+        }, |_| {})
         .unwrap();
         std::fs::rename(&batch, watched.path().join("batch")).unwrap();
         wait_for_clip(&rx, "a");

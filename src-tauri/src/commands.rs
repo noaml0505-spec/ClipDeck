@@ -1,17 +1,24 @@
 //! App state and the Tauri commands/events the UI uses.
 //! Events: `library-changed` (Library), `library-progress` (Library, partial list during a
 //! scan), `thumb-ready` ({ path, thumb }). `list_clips` returns a Library too.
+use crate::gamenames::{normalize, Catalog};
 use crate::gate::ScanGate;
 use crate::library::{self, ClipInfo, Index};
 use crate::settings::{self, Settings};
+use crate::tags::{Source, TagStore};
 use crate::thumbs::ThumbQueue;
 use crate::watcher::{self, WatchHandle};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Lock order: `scans` before `settings` (and `watch` alone). `cache.index` is taken alone.
+/// `tags`, `recent` and `catalog` are leaf locks: held briefly, no other lock is taken while one
+/// of them is held, and none is held across a scan, probe, catalog load or emit. The one I/O
+/// done under `tags` is saving the small games.json, so saves never interleave.
 pub struct AppState {
     settings: Mutex<Settings>,
     cache: library::ProbeCache,
@@ -20,6 +27,175 @@ pub struct AppState {
     thumbs: ThumbQueue,
     watch: Mutex<Option<WatchHandle>>,
     cache_dir: PathBuf,
+    /// Stored game tags (games.json).
+    tags: Mutex<TagStore>,
+    /// Paths ClipDeck is writing or just wrote; save-time detection skips them.
+    recent: Mutex<RecentWrites>,
+    /// Steam/Epic catalog: loaded on first use, reloaded at most once per `CATALOG_MAX_AGE`.
+    catalog: Mutex<Option<(Instant, Arc<Catalog>)>>,
+}
+
+/// How long a path ClipDeck wrote stays exempt from detection after the write finished.
+pub const RECENT_TTL: Duration = Duration::from_secs(10);
+const CATALOG_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// Paths of ClipDeck's own writes (lowercased): `None` while the write is in progress, else
+/// when it finished.
+#[derive(Default)]
+pub struct RecentWrites(HashMap<String, Option<Instant>>);
+
+impl RecentWrites {
+    fn prune(&mut self, now: Instant) {
+        self.0.retain(|_, t| t.is_none_or(|t| now.saturating_duration_since(t) < RECENT_TTL));
+    }
+    /// `path` is about to be written; exempt until `add` plus `RECENT_TTL`.
+    pub fn begin(&mut self, path: &Path, now: Instant) {
+        self.prune(now);
+        self.0.insert(path.to_string_lossy().to_lowercase(), None);
+    }
+    /// `path` was written at `now`.
+    pub fn add(&mut self, path: &Path, now: Instant) {
+        self.prune(now);
+        self.0.insert(path.to_string_lossy().to_lowercase(), Some(now));
+    }
+    pub fn contains(&self, path: &Path, now: Instant) -> bool {
+        match self.0.get(&path.to_string_lossy().to_lowercase()) {
+            Some(None) => true,
+            Some(Some(t)) => now.saturating_duration_since(*t) < RECENT_TTL,
+            None => false,
+        }
+    }
+}
+
+/// Whether a newly created clip should get a save-time detection: not if ClipDeck wrote it.
+pub fn should_detect(path: &Path, recent: &RecentWrites, now: Instant) -> bool {
+    !recent.contains(path, now)
+}
+
+/// Tags after an edit of `src` into `out` (`out_size` bytes): "save as new" copies the source's
+/// tag to the new file; "replace" keeps it on the unchanged path, with the new size.
+pub fn tag_after_edit(store: &mut TagStore, src: &str, out: &str, out_size: u64, replace: bool) {
+    store.copy(src, if replace { src } else { out }, out_size);
+}
+
+/// Whether reconcile must leave an orphan tag alone: its file still exists (e.g. its probe
+/// failed this scan, or its folder left the library), or it is under a library folder that is
+/// missing right now (unplugged drive).
+fn orphan_keeper(folders: &[String]) -> impl Fn(&str) -> bool {
+    let missing: Vec<String> = folders.iter().filter(|f| !Path::new(f).is_dir()).cloned().collect();
+    move |path| Path::new(path).exists() || library::in_folders(Path::new(path), &missing)
+}
+
+fn catalog(state: &AppState) -> Arc<Catalog> {
+    if let Some((at, cat)) = &*state.catalog.lock().unwrap() {
+        if at.elapsed() < CATALOG_MAX_AGE {
+            return cat.clone();
+        }
+    }
+    // Loaded without the lock held; two loads racing just both store a fresh catalog.
+    let cat = Arc::new(Catalog::load());
+    *state.catalog.lock().unwrap() = Some((Instant::now(), cat.clone()));
+    cat
+}
+
+/// Gives clips their game from a snapshot of the tags, the folder names and the known names.
+struct GameResolver {
+    tags: TagStore,
+    /// Steam/Epic names first, then tagged games: the spelling `folder_game` returns.
+    known: Vec<String>,
+    /// Normalized name -> display name (Steam/Epic name if known, else first seen).
+    display: HashMap<String, String>,
+    /// Folder game per (root, clip directory), lowercased: most clips share a few folders.
+    folders: HashMap<String, Option<String>>,
+}
+
+impl GameResolver {
+    fn new(state: &AppState) -> GameResolver {
+        let tags = state.tags.lock().unwrap().clone();
+        let mut known = catalog(state).names();
+        known.extend(tags.known_games());
+        let mut display = HashMap::new();
+        for k in &known {
+            display.entry(normalize(k)).or_insert_with(|| k.clone());
+        }
+        GameResolver { tags, known, display, folders: HashMap::new() }
+    }
+
+    fn apply(&mut self, clip: &mut ClipInfo) {
+        let GameResolver { tags, known, display, folders } = self;
+        let tag = tags.get(&clip.path);
+        let folder = match tag {
+            Some(_) => None,
+            None => {
+                let path = Path::new(&clip.path);
+                let dir = path.parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default();
+                folders
+                    .entry(format!("{}|{dir}", clip.folder.to_lowercase()))
+                    .or_insert_with(|| library::folder_game(path, &clip.folder, known))
+                    .clone()
+            }
+        };
+        let (game, source) = library::resolve(tag, folder);
+        clip.game = game.map(|g| display.get(&normalize(&g)).cloned().unwrap_or(g));
+        clip.game_source = source;
+    }
+}
+
+/// Re-key / prune tags against a completed scan's clips; saves games.json if anything changed.
+fn reconcile_tags(state: &AppState, folders: &[String], clips: &[ClipInfo]) {
+    let present: Vec<(String, u64)> = clips.iter().map(|c| (c.path.clone(), c.size)).collect();
+    let keep = orphan_keeper(folders);
+    let mut tags = state.tags.lock().unwrap();
+    if tags.reconcile(&present, keep) {
+        let _ = tags.save(&settings::games_path());
+    }
+}
+
+/// Watcher callback for a newly created clip (notify thread): read the foreground program now,
+/// then name it and store the tag on a short-lived thread, so the watcher never waits.
+fn on_clip_created(app: &AppHandle, path: PathBuf) {
+    let state = app.state::<AppState>();
+    if !should_detect(&path, &state.recent.lock().unwrap(), Instant::now()) {
+        return;
+    }
+    let Some(fg) = crate::foreground::current() else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let cat = catalog(&state);
+        let known = state.tags.lock().unwrap().known_games();
+        let Some(game) = crate::foreground::detect(&cat, &fg, &known) else { return };
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        let mut tags = state.tags.lock().unwrap();
+        tags.set(&path.to_string_lossy(), size, game, Source::Detected);
+        let _ = tags.save(&settings::games_path());
+    });
+}
+
+/// Runs `write` with `paths` marked as ClipDeck's own writes: detection skips them while it
+/// runs and for `RECENT_TTL` after.
+fn own_writes<T>(app: &AppHandle, paths: &[PathBuf], write: impl FnOnce() -> T) -> T {
+    let state = app.state::<AppState>();
+    {
+        let mut recent = state.recent.lock().unwrap();
+        for p in paths {
+            recent.begin(p, Instant::now());
+        }
+    }
+    let out = write();
+    let mut recent = state.recent.lock().unwrap();
+    for p in paths {
+        recent.add(p, Instant::now());
+    }
+    out
+}
+
+/// Apply `f` to the tags and save them.
+fn update_tags(app: &AppHandle, f: impl FnOnce(&mut TagStore)) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut tags = state.tags.lock().unwrap();
+    f(&mut tags);
+    tags.save(&settings::games_path()).map_err(|e| format!("Couldn't save game tags: {e}"))
 }
 
 /// A clip list and the scan generation it comes from. The UI ignores a list older than the
@@ -53,6 +229,9 @@ pub fn setup(app: &AppHandle) {
         thumbs,
         watch: Mutex::new(None),
         cache_dir,
+        tags: Mutex::new(TagStore::load(&settings::games_path())),
+        recent: Mutex::new(RecentWrites::default()),
+        catalog: Mutex::new(None),
     });
     allow_assets(app);
     restart_watcher(app);
@@ -76,6 +255,7 @@ fn refresh(app: &AppHandle, announce: bool) -> Library {
     let index_path = state.cache_dir.join("index.json");
     // Thumb lookups per clip path, so each partial only stats clips it hasn't seen yet.
     let mut thumb_of: HashMap<String, Option<String>> = HashMap::new();
+    let mut games = GameResolver::new(&state);
     let mut clips = library::scan(&folders, &state.cache, |partial| {
         let _ = state.cache.index.lock().unwrap().save(&index_path);
         if !state.scans.lock().unwrap().current(generation) {
@@ -84,6 +264,7 @@ fn refresh(app: &AppHandle, announce: bool) -> Library {
         let mut partial = partial.to_vec();
         for c in &mut partial {
             c.thumb = thumb_of.entry(c.path.clone()).or_insert_with(|| state.thumbs.existing(c)).clone();
+            games.apply(c);
         }
         // Checked again under the lock, so no partial follows a newer published list.
         let scans = state.scans.lock().unwrap();
@@ -98,6 +279,15 @@ fn refresh(app: &AppHandle, announce: bool) -> Library {
             Some(Some(t)) => Some(t.clone()),
             _ => state.thumbs.existing(c),
         };
+    }
+    // Only a scan of the current folders may prune tags; tags set meanwhile are kept anyway,
+    // since their files exist (see `keep_orphan`).
+    if state.scans.lock().unwrap().current(generation) {
+        reconcile_tags(&state, &folders, &clips);
+    }
+    let mut games = GameResolver::new(&state);
+    for c in &mut clips {
+        games.apply(c);
     }
     let (generation, clips, published) = {
         let mut scans = state.scans.lock().unwrap();
@@ -118,12 +308,16 @@ fn refresh(app: &AppHandle, announce: bool) -> Library {
 fn restart_watcher(app: &AppHandle) {
     let state = app.state::<AppState>();
     let folders = state.settings.lock().unwrap().folders.clone();
-    let handle = app.clone();
+    let (handle, created) = (app.clone(), app.clone());
     let mut slot = state.watch.lock().unwrap();
     *slot = None; // stop the old watcher first
-    *slot = watcher::watch(&folders, move || {
-        refresh(&handle, true);
-    })
+    *slot = watcher::watch(
+        &folders,
+        move || {
+            refresh(&handle, true);
+        },
+        move |path| on_clip_created(&created, path),
+    )
     .ok();
 }
 
@@ -211,12 +405,15 @@ pub async fn set_favorite(app: AppHandle, path: String, on: bool) -> Result<Sett
 #[tauri::command]
 pub async fn rename_clip(app: AppHandle, path: String, name: String) -> Result<String, String> {
     blocking(move || {
-        let new_path = crate::files::rename_clip(&clip_path(&app, &path)?, &name)?.to_string_lossy().to_string();
+        let p = clip_path(&app, &path)?;
+        let target = crate::files::rename_target(&p, &name)?;
+        let new_path = own_writes(&app, &[target], || crate::files::rename_clip(&p, &name))?.to_string_lossy().to_string();
         update_settings(&app, |s| {
             for f in s.favorites.iter_mut().filter(|f| f.eq_ignore_ascii_case(&path)) {
                 *f = new_path.clone();
             }
         })?;
+        update_tags(&app, |t| t.rename(&path, &new_path))?;
         notify_library(&app);
         Ok(new_path)
     })
@@ -243,7 +440,13 @@ pub async fn edit_clip(app: AppHandle, path: String, spec: crate::edit::EditSpec
         let p = &clip_path(&app, &path)?;
         let info = crate::probe::probe(p)?;
         let meta = crate::edit::ClipMeta { audio_tracks: info.audio_tracks, has_video: info.has_video };
-        let out = crate::edit::apply(p, &spec, &meta, replace, &progress_emitter(&app, &path))?;
+        let target = if replace { p.clone() } else { crate::edit::save_as_path(p)? };
+        let out = own_writes(&app, &[target], || crate::edit::apply(p, &spec, &meta, replace, &progress_emitter(&app, &path)))?;
+        // In case another file took the predicted name meanwhile.
+        app.state::<AppState>().recent.lock().unwrap().add(&out, Instant::now());
+        let out_str = out.to_string_lossy().to_string();
+        let size = std::fs::metadata(&out).map_or(0, |m| m.len());
+        update_tags(&app, |t| tag_after_edit(t, &path, &out_str, size, replace))?;
         notify_library(&app);
         Ok(out.to_string_lossy().to_string())
     })
@@ -270,6 +473,32 @@ pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), String> {
     blocking(move || {
         crate::files::trash_clip(&clip_path(&app, &path)?)?;
         update_settings(&app, |s| s.favorites.retain(|f| !f.eq_ignore_ascii_case(&path)))?;
+        update_tags(&app, |t| t.remove(&path))?;
+        notify_library(&app);
+        Ok(())
+    })
+    .await?
+}
+
+/// Tag clips by hand: `game` (`None` = Not a game), or with `clear` back to automatic.
+#[tauri::command]
+pub async fn set_game(app: AppHandle, paths: Vec<String>, game: Option<String>, clear: bool) -> Result<(), String> {
+    blocking(move || {
+        let game = match game.map(|g| g.trim().to_string()) {
+            Some(g) if g.is_empty() => return Err("Game name can't be empty.".to_string()),
+            g => g,
+        };
+        let clips = paths.iter().map(|p| clip_path(&app, p)).collect::<Result<Vec<_>, _>>()?;
+        let sizes: Vec<u64> = clips.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).collect();
+        update_tags(&app, |t| {
+            for (path, size) in paths.iter().zip(sizes) {
+                if clear {
+                    t.clear(path);
+                } else {
+                    t.set(path, size, game.clone(), Source::Manual);
+                }
+            }
+        })?;
         notify_library(&app);
         Ok(())
     })
@@ -317,4 +546,50 @@ pub async fn check_update_verbose(app: AppHandle) -> Result<Option<crate::update
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     crate::updates::install(&app).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tags::{Source, TagStore};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn own_writes_are_not_detected() {
+        let now = Instant::now();
+        let mut recent = RecentWrites::default();
+        recent.add(Path::new("C:\\Clips\\a_edit.mp4"), now);
+        assert!(!should_detect(Path::new("c:\\clips\\A_EDIT.mp4"), &recent, now + Duration::from_secs(1)));
+        assert!(should_detect(Path::new("C:\\Clips\\Replay.mp4"), &recent, now));
+        // Entries expire after RECENT_TTL.
+        assert!(should_detect(Path::new("C:\\Clips\\a_edit.mp4"), &recent, now + RECENT_TTL + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn edit_copies_tag() {
+        let mut store = TagStore::default();
+        store.set("C:\\Clips\\a.mp4", 10, Some("Halo".into()), Source::Detected);
+        tag_after_edit(&mut store, "C:\\Clips\\a.mp4", "C:\\Clips\\a_edit.mp4", 7, false);
+        assert_eq!(store.get("C:\\Clips\\a_edit.mp4").unwrap().game.as_deref(), Some("Halo"));
+        assert_eq!(store.get("C:\\Clips\\a_edit.mp4").unwrap().source, Source::Detected);
+        assert_eq!(store.get("C:\\Clips\\a.mp4").unwrap().game.as_deref(), Some("Halo"), "source keeps its tag");
+        // Replace: same path keeps the tag, with the new size.
+        tag_after_edit(&mut store, "C:\\Clips\\a.mp4", "C:\\Clips\\a.mp4", 5, true);
+        let t = store.get("C:\\Clips\\a.mp4").unwrap();
+        assert_eq!((t.game.as_deref(), t.size), (Some("Halo"), 5));
+    }
+
+    #[test]
+    fn orphans_kept_when_file_exists_or_folder_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().to_string_lossy().to_string();
+        let folders = vec![root.clone(), "Z:\\Unplugged\\Clips".to_string()];
+        let here = d.path().join("unprobed.mp4");
+        std::fs::write(&here, b"x").unwrap();
+        let keep = orphan_keeper(&folders);
+        assert!(keep(&here.to_string_lossy()), "file still on disk (e.g. probe failed)");
+        assert!(keep("z:\\unplugged\\clips\\sub\\a.mp4"), "drive unplugged");
+        assert!(!keep(&d.path().join("gone.mp4").to_string_lossy()));
+        assert!(!keep("Z:\\Unplugged\\ClipsOther\\a.mp4"));
+    }
 }

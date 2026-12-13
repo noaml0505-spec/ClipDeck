@@ -242,6 +242,13 @@ pub fn unique_path(dir: &Path, make: impl Fn(u32) -> String) -> PathBuf {
     (1..).map(|n| dir.join(make(n))).find(|p| !p.exists()).unwrap()
 }
 
+/// Where "save as new" puts the edit of `clip` right now: `<stem>_edit.<ext>` (`_edit2`…).
+pub fn save_as_path(clip: &Path) -> Result<PathBuf, String> {
+    let (dir, stem) = split_name(clip)?;
+    let ext = clip.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
+    Ok(unique_path(&dir, |n| if n == 1 { format!("{stem}_edit.{ext}") } else { format!("{stem}_edit{n}.{ext}") }))
+}
+
 pub struct ClipMeta {
     pub audio_tracks: u32,
     pub has_video: bool,
@@ -271,7 +278,6 @@ pub fn apply_with(
         spec.duration(),
         on_progress,
     )?;
-    let ext = clip.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "mp4".into());
     // Replacing must not bump the clip to "newest": remember the original dates first.
     let original_times = if replace { std::fs::metadata(clip).ok() } else { None };
     let target = if replace {
@@ -281,7 +287,7 @@ pub fn apply_with(
         }
         clip.to_path_buf()
     } else {
-        unique_path(&dir, |n| if n == 1 { format!("{stem}_edit.{ext}") } else { format!("{stem}_edit{n}.{ext}") })
+        save_as_path(clip)?
     };
     std::fs::rename(&tmp, &target).map_err(|e| format!("Couldn't save the edited clip: {e}"))?;
     if let Some(meta) = original_times {

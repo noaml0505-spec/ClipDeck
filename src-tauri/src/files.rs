@@ -23,18 +23,24 @@ pub fn validate_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// Rename keeping the extension; refuses to overwrite an existing file.
-pub fn rename_clip(path: &Path, new_stem: &str) -> Result<PathBuf, String> {
+/// The path `rename_clip(path, new_stem)` renames to (same folder and extension).
+pub fn rename_target(path: &Path, new_stem: &str) -> Result<PathBuf, String> {
     let stem = validate_name(new_stem)?;
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let target = path.with_file_name(format!("{stem}{ext}"));
+    Ok(path.with_file_name(format!("{stem}{ext}")))
+}
+
+/// Rename keeping the extension; refuses to overwrite an existing file.
+pub fn rename_clip(path: &Path, new_stem: &str) -> Result<PathBuf, String> {
+    let target = rename_target(path, new_stem)?;
     if target == path {
         return Ok(target);
     }
     // Case-only renames on Windows point at the same file; anything else must not exist.
     let same_file = target.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy());
     if target.exists() && !same_file {
-        return Err(format!("A file named \"{stem}{ext}\" already exists."));
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("A file named \"{name}\" already exists."));
     }
     std::fs::rename(path, &target).map_err(|e| format!("Couldn't rename: {e}"))?;
     Ok(target)

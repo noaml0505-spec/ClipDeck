@@ -3,7 +3,7 @@ import type { ClipInfo } from './api';
 import { isScanning, LibraryView, trackScan } from './progress';
 
 const clip = (name: string): ClipInfo => ({
-  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 1, hasVideo: true, thumb: null,
+  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 1, hasVideo: true, thumb: null, game: null, gameSource: 'none',
 });
 const lib = (generation: number, ...names: string[]) => ({ generation, clips: names.map(clip) });
 

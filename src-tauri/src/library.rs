@@ -20,6 +20,46 @@ pub struct ClipInfo {
     pub has_video: bool,
     /// Absolute path of the cached thumbnail, once it exists.
     pub thumb: Option<String>,
+    /// Display name of the clip's game. `None` is "Not a game" (source manual/detected) or
+    /// Untagged (source none).
+    #[serde(default)]
+    pub game: Option<String>,
+    #[serde(default)]
+    pub game_source: GameSource,
+}
+
+/// Where a clip's game comes from, highest priority first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GameSource {
+    Manual,
+    Detected,
+    Folder,
+    #[default]
+    None,
+}
+
+/// The first directory between `root` and the clip, nearest the clip first, whose name is a
+/// known game (`gamenames::match_known`); the known spelling is returned. The root itself and
+/// paths outside it give `None`.
+pub fn folder_game(clip_path: &Path, root: &str, known: &[String]) -> Option<String> {
+    let lower = |c: std::path::Component| c.as_os_str().to_string_lossy().to_lowercase();
+    let root: Vec<String> = Path::new(root).components().map(lower).collect();
+    let dirs: Vec<std::path::Component> = clip_path.parent()?.components().collect();
+    if dirs.len() < root.len() || !dirs.iter().zip(&root).all(|(c, r)| lower(*c) == *r) {
+        return None;
+    }
+    dirs[root.len()..].iter().rev().find_map(|d| crate::gamenames::match_known(&d.as_os_str().to_string_lossy(), known))
+}
+
+/// A clip's game and its source: stored tag (manual or detected) over folder over nothing.
+pub fn resolve(tag: Option<&crate::tags::Tag>, folder: Option<String>) -> (Option<String>, GameSource) {
+    use crate::tags::Source;
+    match (tag, folder) {
+        (Some(t), _) => (t.game.clone(), if t.source == Source::Manual { GameSource::Manual } else { GameSource::Detected }),
+        (None, Some(g)) => (Some(g), GameSource::Folder),
+        (None, None) => (None, GameSource::None),
+    }
 }
 
 impl ClipInfo {
@@ -199,6 +239,8 @@ fn clip_info(folder: String, path: &Path, size: u64, mtime: i64, info: ProbeInfo
         audio_tracks: info.audio_tracks,
         has_video: info.has_video,
         thumb: None,
+        game: None,
+        game_source: GameSource::None,
     }
 }
 
@@ -299,6 +341,42 @@ mod tests {
     fn run(args: &[&str]) {
         let out = std::process::Command::new(args[0]).args(&args[1..]).output().unwrap();
         assert!(out.status.success(), "{:?} failed: {:?}", args, out);
+    }
+
+    #[test]
+    fn folder_game_matches_nearest_known_folder() {
+        let known = vec!["Fortnite".to_string(), "Week 1".to_string()];
+        let clip = Path::new("C:\\Clips\\Fortnite\\Week 1\\a.mp4");
+        assert_eq!(folder_game(clip, "C:\\Clips", &known), Some("Week 1".to_string()), "nearest first");
+        let known = vec!["Fortnite".to_string()];
+        assert_eq!(folder_game(clip, "C:\\Clips", &known), Some("Fortnite".to_string()));
+        assert_eq!(folder_game(clip, "c:\\clips\\", &["fort nite".to_string()]), Some("fort nite".to_string()));
+        // The root itself is not a game folder.
+        assert_eq!(folder_game(Path::new("C:\\Fortnite\\a.mp4"), "C:\\Fortnite", &known), None);
+    }
+
+    #[test]
+    fn folder_game_ignores_unknown_folders() {
+        let known = vec!["Fortnite".to_string()];
+        assert_eq!(folder_game(Path::new("C:\\Clips\\Old stuff\\a.mp4"), "C:\\Clips", &known), None);
+        assert_eq!(folder_game(Path::new("C:\\Clips\\a.mp4"), "C:\\Clips", &known), None);
+    }
+
+    #[test]
+    fn resolve_priority_manual_detected_folder_none() {
+        use crate::tags::{Source, Tag};
+        let tag = |game: Option<&str>, source| Tag { game: game.map(String::from), source, name: "a.mp4".into(), size: 1 };
+        let folder = || Some("Doom".to_string());
+        let manual = tag(Some("Halo"), Source::Manual);
+        assert_eq!(resolve(Some(&manual), folder()), (Some("Halo".into()), GameSource::Manual));
+        let not_a_game = tag(None, Source::Manual);
+        assert_eq!(resolve(Some(&not_a_game), folder()), (None, GameSource::Manual));
+        let detected = tag(Some("Halo"), Source::Detected);
+        assert_eq!(resolve(Some(&detected), folder()), (Some("Halo".into()), GameSource::Detected));
+        assert_eq!(resolve(None, folder()), (Some("Doom".into()), GameSource::Folder));
+        assert_eq!(resolve(None, None), (None, GameSource::None));
+        assert_eq!(serde_json::to_string(&GameSource::Folder).unwrap(), "\"folder\"");
+        assert_eq!(serde_json::to_string(&GameSource::None).unwrap(), "\"none\"");
     }
 
     #[test]

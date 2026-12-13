@@ -93,31 +93,56 @@ impl TagStore {
         }
     }
 
-    /// Re-key orphan tags (path no longer present) onto untagged present files with the
-    /// same file name and size (Explorer move), then drop orphans still unmatched.
-    pub fn reconcile(&mut self, present: &[(String, u64)]) {
+    /// After a full scan listing `present` (path, size): refresh the size of present tagged
+    /// files, re-key each orphan tag (path not present) onto the one untagged present file with
+    /// the same file name and size (Explorer move), and drop orphans with no such file.
+    ///
+    /// A match must be unique both ways: when several orphans or several untagged files share a
+    /// name and size, nothing is adopted and those orphans are kept. Orphans for which `keep`
+    /// (given the lowercased path) says true — file still on disk, drive unplugged… — are left
+    /// exactly as they are.
+    /// Returns whether anything changed.
+    pub fn reconcile(&mut self, present: &[(String, u64)], keep: impl Fn(&str) -> bool) -> bool {
+        use std::collections::HashMap;
+        let mut changed = false;
+        // (lowercased file name, size) -> orphan keys / untagged present paths with it.
+        let mut orphans: HashMap<(String, u64), Vec<String>> = HashMap::new();
+        let mut untagged: HashMap<(String, u64), Vec<&str>> = HashMap::new();
         let present_keys: std::collections::HashSet<String> = present.iter().map(|(p, _)| key(p)).collect();
-        let mut orphans: Vec<(String, Tag)> = Vec::new();
-        self.tags.retain(|k, t| {
-            if present_keys.contains(k) {
-                true
-            } else {
-                orphans.push((k.clone(), t.clone()));
-                false
-            }
-        });
         for (p, size) in present {
-            let k = key(p);
-            if self.tags.contains_key(&k) {
-                continue;
-            }
-            let name = file_name(p).to_lowercase();
-            if let Some(i) = orphans.iter().position(|(_, t)| t.size == *size && t.name.to_lowercase() == name) {
-                let (_, mut t) = orphans.remove(i);
-                t.name = file_name(p);
-                self.tags.insert(k, t);
+            match self.tags.get_mut(&key(p)) {
+                Some(t) => {
+                    if t.size != *size {
+                        t.size = *size;
+                        changed = true;
+                    }
+                }
+                None => untagged.entry((file_name(p).to_lowercase(), *size)).or_default().push(p),
             }
         }
+        for (k, t) in &self.tags {
+            if !present_keys.contains(k) && !keep(k) {
+                orphans.entry((t.name.to_lowercase(), t.size)).or_default().push(k.clone());
+            }
+        }
+        for (id, keys) in orphans {
+            let files = untagged.get(&id).map_or(&[][..], |v| v.as_slice());
+            match (keys.as_slice(), files) {
+                ([k], [p]) => {
+                    let mut t = self.tags.remove(k).expect("orphan key is in the store");
+                    t.name = file_name(p);
+                    self.tags.insert(key(p), t);
+                }
+                (_, []) => {
+                    for k in &keys {
+                        self.tags.remove(k);
+                    }
+                }
+                _ => continue, // ambiguous: keep the orphans, adopt nothing
+            }
+            changed = true;
+        }
+        changed
     }
 
     /// Distinct non-null games, deduped by `gamenames::normalize`, first-seen display name.
@@ -189,7 +214,7 @@ mod tests {
     fn reconcile_follows_explorer_move() {
         let mut t = TagStore::default();
         t.set("C:\\Clips\\a.mp4", 10, g("Halo"), Source::Manual);
-        t.reconcile(&[("C:\\Clips\\Fortnite\\a.mp4".to_string(), 10)]);
+        t.reconcile(&[("C:\\Clips\\Fortnite\\a.mp4".to_string(), 10)], |_| false);
         assert!(t.get("C:\\Clips\\a.mp4").is_none());
         assert_eq!(t.get("C:\\Clips\\Fortnite\\a.mp4").unwrap().game, g("Halo"));
     }
@@ -202,10 +227,55 @@ mod tests {
         t.reconcile(&[
             ("C:\\Clips\\keep.mp4".to_string(), 5),
             ("C:\\Clips\\other.mp4".to_string(), 99),
-        ]);
+        ], |_| false);
         assert!(t.get("C:\\Clips\\a.mp4").is_none());
         assert!(t.get("C:\\Clips\\other.mp4").is_none());
         assert!(t.get("C:\\Clips\\keep.mp4").is_some());
+    }
+
+    #[test]
+    fn reconcile_ambiguous_match_leaves_untagged() {
+        let mut t = TagStore::default();
+        t.set("C:\\Clips\\a\\Replay.mp4", 10, g("Halo"), Source::Manual);
+        t.set("C:\\Clips\\b\\Replay.mp4", 10, g("Doom"), Source::Manual);
+        // Two orphans, one candidate: which game it was is unknown.
+        t.reconcile(&[("C:\\Clips\\c\\Replay.mp4".to_string(), 10)], |_| false);
+        assert!(t.get("C:\\Clips\\c\\Replay.mp4").is_none());
+        assert!(t.get("C:\\Clips\\a\\Replay.mp4").is_some(), "ambiguous orphans are kept");
+        assert!(t.get("C:\\Clips\\b\\Replay.mp4").is_some(), "ambiguous orphans are kept");
+
+        let mut t = TagStore::default();
+        t.set("C:\\Clips\\a\\Replay.mp4", 10, g("Halo"), Source::Manual);
+        // One orphan, two candidates: which file it moved to is unknown.
+        t.reconcile(
+            &[("C:\\Clips\\c\\Replay.mp4".to_string(), 10), ("C:\\Clips\\d\\Replay.mp4".to_string(), 10)],
+            |_| false,
+        );
+        assert!(t.get("C:\\Clips\\c\\Replay.mp4").is_none());
+        assert!(t.get("C:\\Clips\\d\\Replay.mp4").is_none());
+        assert!(t.get("C:\\Clips\\a\\Replay.mp4").is_some(), "ambiguous orphan is kept");
+    }
+
+    #[test]
+    fn reconcile_keeps_orphans_under_missing_root() {
+        let mut t = TagStore::default();
+        t.set("E:\\Clips\\a.mp4", 10, g("Halo"), Source::Manual);
+        t.set("C:\\Clips\\gone.mp4", 10, g("Doom"), Source::Manual);
+        // E: is unplugged: its tags are neither dropped nor handed to a look-alike file.
+        t.reconcile(&[("C:\\Clips\\a.mp4".to_string(), 10)], |p| p.to_lowercase().starts_with("e:\\clips\\"));
+        assert_eq!(t.get("E:\\Clips\\a.mp4").unwrap().game, g("Halo"));
+        assert!(t.get("C:\\Clips\\a.mp4").is_none());
+        assert!(t.get("C:\\Clips\\gone.mp4").is_none(), "orphans elsewhere are still pruned");
+    }
+
+    #[test]
+    fn reconcile_refreshes_sizes_and_reports_changes() {
+        let mut t = TagStore::default();
+        // Detected while OBS was still writing: size 0.
+        t.set("C:\\Clips\\a.mp4", 0, g("Halo"), Source::Detected);
+        assert!(t.reconcile(&[("C:\\Clips\\a.mp4".to_string(), 500)], |_| false));
+        assert_eq!(t.get("C:\\Clips\\a.mp4").unwrap().size, 500);
+        assert!(!t.reconcile(&[("C:\\Clips\\a.mp4".to_string(), 500)], |_| false), "nothing changed");
     }
 
     #[test]
