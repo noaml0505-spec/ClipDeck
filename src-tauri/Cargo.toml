@@ -1,6 +1,6 @@
 [package]
 name = "clipdeck"
-version = "1.0.9"
+version = "2.0.0"
 description = "Fast local viewer for OBS replay clips"
 authors = ["ClipDeck"]
 edition = "2024"
