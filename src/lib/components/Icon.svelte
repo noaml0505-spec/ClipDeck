@@ -9,11 +9,13 @@
   {:else if name === 'copy'}
     <rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
   {:else if name === 'trim'}
-    <circle cx="6.5" cy="6.5" r="2.5" /><circle cx="6.5" cy="17.5" r="2.5" /><path d="m8.6 8 11.4 9M8.6 16 20 7" />
+    <!-- Two blades, so the player can close them (PlayerOverlay .snipping). -->
+    <g class="bladeA"><circle cx="6.5" cy="6.5" r="2.5" /><path d="m8.6 8 11.4 9" /></g><g class="bladeB"><circle cx="6.5" cy="17.5" r="2.5" /><path d="M8.6 16 20 7" /></g>
   {:else if name === 'music'}
     <path d="M9 18V5.5l11-2V16" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" />
   {:else if name === 'trash'}
-    <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5" />
+    <!-- The lid is its own group, so the player can lift it (PlayerOverlay .lid-open). -->
+    <g class="lid"><path d="M4.5 7h15M9.5 7V4.5h5V7" /></g><path d="M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5" />
   {:else if name === 'check'}
     <path d="m5 12.5 4.5 4.5L19 7.5" />
   {:else if name === 'pencil'}

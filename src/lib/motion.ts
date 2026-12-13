@@ -64,6 +64,17 @@ export function rise(_node: Element, { duration = DUR.base, delay = 0, base = ''
   };
 }
 
+/** Unfold down from the top edge (the player's edit and export strips); a plain fade under reduced motion. */
+export function unfold(_node: Element, { duration = 340, delay = 0 }: Opts = {}): TransitionConfig {
+  if (reduced()) return { duration: 180, css: (t) => `opacity: ${t};` };
+  return {
+    duration,
+    delay,
+    easing: cubicOut,
+    css: (t) => `transform-origin: top; transform: scaleY(${0.6 + 0.4 * t}); opacity: ${Math.min(1, t * 1.5)};`,
+  };
+}
+
 /** Collapse/expand height, for blocks that push content around. */
 export function reveal(node: Element, { duration = DUR.base }: Opts = {}): TransitionConfig {
   const h = (node as HTMLElement).offsetHeight;

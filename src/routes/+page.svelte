@@ -476,7 +476,7 @@
     onnavigate={(i) => (openPath = playList[i].path)}
     onfavorite={() => toggleFavorite(playList[openIndex])}
     oncopy={() => copy(playList[openIndex])}
-    onrename={() => (dialog = { kind: 'rename', clip: playList[openIndex] })}
+    onrename={(name) => confirmRename(playList[openIndex], name)}
     ondelete={() => (dialog = { kind: 'delete', clips: [playList[openIndex]] })}
     onedited={edited}
   />

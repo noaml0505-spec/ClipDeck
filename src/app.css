@@ -184,6 +184,8 @@ button { font: inherit; color: inherit; }
 @keyframes pop-in { from { transform: scale(0.4); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: scale(1); opacity: 1; } }
 @keyframes row-in { from { transform: translateY(-8px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes burst { from { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.55); } to { box-shadow: 0 0 0 9px rgb(245 180 60 / 0); } }
+/* One sound bar of the player's Export audio press. */
+@keyframes bar { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
 @keyframes burst-off { from { box-shadow: 0 0 0 0 rgb(160 166 182 / 0.4); } to { box-shadow: 0 0 0 7px rgb(160 166 182 / 0); } }
 
 main { scroll-behavior: smooth; }
