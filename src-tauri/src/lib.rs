@@ -18,6 +18,7 @@ pub mod watcher;
 #[cfg(test)]
 mod test_support;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
@@ -32,17 +33,49 @@ pub fn has_window(app: &AppHandle) -> bool {
     app.get_webview_window(MAIN).is_some()
 }
 
+/// Lets one caller at a time create the main window; the claim ends when its `Opening` drops.
+pub struct OpenGuard(AtomicBool);
+
+pub struct Opening<'a>(&'a AtomicBool);
+
+impl OpenGuard {
+    pub const fn new() -> OpenGuard {
+        OpenGuard(AtomicBool::new(false))
+    }
+    /// `None` while another caller is creating the window.
+    pub fn try_begin(&self) -> Option<Opening<'_>> {
+        self.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| Opening(&self.0))
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+static OPENING: OpenGuard = OpenGuard::new();
+
 /// Shows and focuses the main window, creating it from tauri.conf.json if it was closed.
+/// Concurrent calls (double-click, menu, second launch) create it once: a call that finds
+/// another one creating it returns, and that one shows it.
 pub fn open_window(app: &AppHandle) {
     let window = match app.get_webview_window(MAIN) {
         Some(w) => w,
         None => {
-            let Some(config) = app.config().app.windows.iter().find(|w| w.label == MAIN) else { return };
-            match WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build()) {
-                Ok(w) => w,
-                Err(e) => {
-                    updates::note(&format!("couldn't open the window: {e}"));
-                    return;
+            let Some(_opening) = OPENING.try_begin() else { return };
+            // Re-check under the claim: an open that just finished may have made it.
+            match app.get_webview_window(MAIN) {
+                Some(w) => w,
+                None => {
+                    let Some(config) = app.config().app.windows.iter().find(|w| w.label == MAIN) else { return };
+                    match WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build()) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            updates::note(&format!("couldn't open the window: {e}"));
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -155,4 +188,19 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpenGuard;
+
+    #[test]
+    fn open_guard_admits_one_opener_at_a_time() {
+        let guard = OpenGuard::new();
+        let first = guard.try_begin();
+        assert!(first.is_some());
+        assert!(guard.try_begin().is_none(), "a second opener must wait for the first");
+        drop(first); // any exit path, including a failed build, releases the claim
+        assert!(guard.try_begin().is_some());
+    }
 }

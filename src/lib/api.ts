@@ -36,7 +36,7 @@ export const getSettings = () => invoke<Settings>('get_settings');
 export const setFolders = (folders: string[]) => trackScan(invoke<Settings>('set_folders', { folders }));
 export const setBackground = (on: boolean) => invoke<Settings>('set_background', { on });
 export const setAutostart = (on: boolean) => invoke<Settings>('set_autostart', { on });
-export const listClips =() => trackScan(invoke<Library>('list_clips'));
+export const listClips = () => trackScan(invoke<Library>('list_clips'));
 export const readAudioTrack = (path: string, track: number) =>
   invoke<ArrayBuffer>('read_audio_track', { path, track });
 
@@ -46,7 +46,7 @@ export const deleteClip = (path: string) => invoke<void>('delete_clip', { path }
 /** Tag clips by hand (`game` null = Not a game); `clear` returns them to automatic tagging. */
 export const setGame = (paths: string[], game: string | null, clear = false) =>
   invoke<void>('set_game', { paths, game, clear });
-export const copyClip =(path: string) => invoke<void>('copy_clip', { path });
+export const copyClip = (path: string) => invoke<void>('copy_clip', { path });
 export const editClip = (path: string, spec: EditSpec, replace: boolean) =>
   invoke<string>('edit_clip', { path, spec, replace });
 export const exportAudio = (path: string, tracks: number[]) => invoke<string>('export_audio', { path, tracks });

@@ -297,7 +297,8 @@ fn refresh(app: &AppHandle, announce: bool) -> Library {
         }
         (generation, clips, published)
     };
-    if published {
+    // A scan that outlives the window queues nothing: `window_closed` already emptied the queue.
+    if published && crate::has_window(app) {
         // Audio-only files have no frame to thumbnail; the UI shows an audio placeholder for them.
         let missing: Vec<ClipInfo> = clips.iter().filter(|c| c.thumb.is_none() && c.has_video).cloned().collect();
         state.thumbs.enqueue(&missing);
@@ -377,15 +378,15 @@ pub fn window_closed(app: &AppHandle) {
     }
 }
 
-/// Switches Windows autostart with `toggle`; the setting changes only if that worked.
-pub fn apply_autostart(
-    s: &mut Settings,
+/// Switches Windows autostart with `toggle`, then records it with `save` only if that worked.
+/// The registry call runs before (outside) the settings lock `save` takes.
+pub fn switch_autostart(
     on: bool,
     toggle: impl FnOnce(bool) -> Result<(), String>,
-) -> Result<(), String> {
+    save: impl FnOnce(bool) -> Result<Settings, String>,
+) -> Result<Settings, String> {
     toggle(on)?;
-    s.start_with_windows = on;
-    Ok(())
+    save(on)
 }
 
 #[tauri::command]
@@ -408,9 +409,7 @@ pub async fn set_autostart(app: AppHandle, on: bool) -> Result<Settings, String>
             }
             .map_err(|e| format!("Couldn't change Start with Windows: {e}"))
         };
-        let mut outcome = Ok(());
-        let s = update_settings(&app, |s| outcome = apply_autostart(s, on, toggle))?;
-        outcome.map(|()| s)
+        switch_autostart(on, toggle, |on| update_settings(&app, |s| s.start_with_windows = on))
     })
     .await?
 }
@@ -620,14 +619,19 @@ mod tests {
 
     #[test]
     fn autostart_setting_follows_only_a_successful_switch() {
-        let mut s = Settings::default();
-        assert!(apply_autostart(&mut s, true, |on| if on { Ok(()) } else { Err("no".into()) }).is_ok());
-        assert!(s.start_with_windows);
-        // Turning it off fails: the setting stays on, matching the registry.
-        assert_eq!(apply_autostart(&mut s, false, |_| Err("denied".into())), Err("denied".to_string()));
-        assert!(s.start_with_windows);
-        assert!(apply_autostart(&mut s, false, |on| if on { Err("no".into()) } else { Ok(()) }).is_ok());
-        assert!(!s.start_with_windows);
+        let s = std::cell::RefCell::new(Settings::default());
+        let save = |on: bool| {
+            s.borrow_mut().start_with_windows = on;
+            Ok(s.borrow().clone())
+        };
+        let out = switch_autostart(true, |on| if on { Ok(()) } else { Err("no".into()) }, save).unwrap();
+        assert!(out.start_with_windows);
+        // Turning it off fails: nothing is saved, the setting stays on, matching the registry.
+        let failed = switch_autostart(false, |_| Err("denied".into()), |_| panic!("must not save"));
+        assert_eq!(failed, Err("denied".to_string()));
+        assert!(s.borrow().start_with_windows);
+        assert!(!switch_autostart(false, |on| if on { Err("no".into()) } else { Ok(()) }, save).unwrap().start_with_windows);
+        assert!(!s.borrow().start_with_windows);
     }
 
     #[test]
