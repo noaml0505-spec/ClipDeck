@@ -233,14 +233,14 @@
       if (live) { live.path = newPath; live.name = name; }
       if (wasOpen) openPath = newPath;
       settings = await getSettings();
-      dialog = null;
     } catch (e) {
       if (wasOpen) overlay?.restore();
       throw e;
     }
   }
 
-  /** Moves `cs` to the Recycle Bin in one call; the ones that failed stay in the dialog and the error is thrown. */
+  /** Moves `cs` to the Recycle Bin in one call; the ones that failed stay in the dialog and the error is thrown.
+   *  On success the dialog shows its check and closes itself. */
   async function confirmDelete(cs: ClipInfo[]) {
     const gone = new Set(cs.map((c) => c.path));
     const wasOpen = openPath !== null && gone.has(openPath);
@@ -276,7 +276,6 @@
       dialog = { kind: 'delete', clips: cs.filter((c) => bad.has(c.path)) };
       throw `Moved ${done.size} of ${cs.length} clips. ${failed[0].error}`;
     }
-    dialog = null;
   }
 
   async function addFavorites(cs: ClipInfo[]) {
@@ -489,17 +488,17 @@
 {#if dialog?.kind === 'rename'}
   {@const c = dialog.clip}
   <Dialog title="Rename clip" confirmLabel="Rename" initialValue={c.name}
-    onconfirm={(name) => confirmRename(c, name)} oncancel={() => (dialog = null)} />
+    onconfirm={(name) => confirmRename(c, name)} onclose={() => (dialog = null)} />
 {:else if dialog?.kind === 'delete'}
   {@const cs = dialog.clips}
   <Dialog title={cs.length === 1 ? `Move "${cs[0].name}" to the Recycle Bin?` : `Move ${cs.length} clips to the Recycle Bin?`}
     message={`You can restore ${cs.length === 1 ? 'it' : 'them'} from the Recycle Bin later.`}
-    confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(cs)} oncancel={() => (dialog = null)} />
+    confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(cs)} onclose={() => (dialog = null)} />
 {:else if dialog?.kind === 'game'}
   {@const cs = dialog.clips}
   <Dialog title="New game" message={cs.length === 1 ? `Tag "${cs[0].name}" with a new game.` : `Tag ${cs.length} clips with a new game.`}
     confirmLabel="Tag" initialValue="" validate={(v) => (v.trim() ? null : "Name can't be empty.")}
-    onconfirm={async (name) => { await setGame(cs.map((c) => c.path), name); dialog = null; }} oncancel={() => (dialog = null)} />
+    onconfirm={async (name) => { await setGame(cs.map((c) => c.path), name); }} onclose={() => (dialog = null)} />
 {/if}
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !dialog && !openPath && !showSettings) clearSelection(); }} />
