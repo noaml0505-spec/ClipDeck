@@ -64,7 +64,7 @@
 - Create: `src/lib/feedback.ts`, `src/lib/feedback.test.ts`, `src/lib/style.test.ts`
 
 **Interfaces:**
-- Produces, CSS: the tokens listed in Global Constraints, plus a `.sq` utility not needed — apply `corner-shape: squircle` through each rule that sets a token radius.
+- Produces, CSS: the tokens listed in Global Constraints, with `corner-shape: squircle` in every rule that sets a token radius (no utility class).
 - Produces, CSS: a global base for every `button`.
   - hover: lift ≤2px;
   - `:active:not(:disabled)`: `scale: 0.96` plus `--press-shadow`;
