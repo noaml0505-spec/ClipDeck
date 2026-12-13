@@ -78,7 +78,8 @@
 
   // Selection rings animate only on the cards whose state changed (CSS does that by itself); one
   // change that flips more than 300 cards (Shift+click over a big range, clearing a big selection)
-  // appears at once instead of animating every ring.
+  // appears at once instead of animating every ring. It stays instant until the next selection
+  // change, so day groups skipped by content-visibility don't animate when scrolled into view.
   const SELECT_ANIM_MAX = 300;
   let selInstant = $state(false);
   let shownSelected = untrack(() => selected);
@@ -87,10 +88,7 @@
     if (next === shownSelected) return;
     const many = changedPaths(shownSelected, next).length > SELECT_ANIM_MAX;
     shownSelected = next;
-    if (!many) return;
-    selInstant = true;
-    // Back on after the instant change has been painted.
-    requestAnimationFrame(() => requestAnimationFrame(() => (selInstant = false)));
+    selInstant = many;
   });
 
   // Clips arrive newest first; group consecutive clips by day (or by game), remembering each
@@ -155,7 +153,8 @@
     padding: 16px;
     margin: -16px;
   }
-  section + section { margin-top: 4px; } /* 36px gap minus the 16px+16px compensation */
+  /* 36px gap: 16px padding + 16px padding + (20px - 16px) collapsed margins. */
+  section + section { margin-top: 20px; }
   h2 {
     margin: 0 0 14px;
     font: 600 20px/1.2 var(--font-display);

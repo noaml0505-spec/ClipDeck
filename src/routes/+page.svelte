@@ -39,6 +39,8 @@
   let openPath = $state<string | null>(null);
   // Where the player zooms out of: the clicked card's thumbnail, measured once on the click.
   let openFrom = $state.raw<DOMRect | null>(null);
+  // Used once by the player's intro; never reused for a later, unrelated open.
+  $effect(() => { if (openIndex < 0) openFrom = null; });
   let showSettings = $state(false);
   // The clips a right-click acts on: the clicked one, or the whole selection it belongs to.
   let menu = $state<{ clips: ClipInfo[]; x: number; y: number } | null>(null);

@@ -159,9 +159,11 @@
     z-index: 2;
     pointer-events: none;
     opacity: 0;
+    /* Hidden (not painted) once fully undrawn, so idle cards don't rasterise a masked glow. */
+    visibility: hidden;
     --sweep: 0deg;
     mask: conic-gradient(from -60deg, #000 var(--sweep), transparent 0);
-    transition: opacity 160ms var(--ease-out), --sweep 420ms var(--ease-out);
+    transition: opacity 160ms var(--ease-out), --sweep 420ms var(--ease-out), visibility 0s 420ms;
   }
   .sel-ring::before {
     content: '';
@@ -172,7 +174,7 @@
     corner-shape: squircle;
     box-shadow: 0 0 8px rgb(245 180 60 / 0.5);
   }
-  .card.selected .sel-ring { opacity: 1; --sweep: 360deg; }
+  .card.selected .sel-ring { opacity: 1; visibility: visible; --sweep: 360deg; transition-delay: 0s; }
   .sel-check {
     position: absolute;
     top: -8px;

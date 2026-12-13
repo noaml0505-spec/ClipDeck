@@ -1,5 +1,6 @@
 <script lang="ts">
   import { DUR, fade, pop, rise } from '$lib/motion';
+  import { onMount } from 'svelte';
   import { backOut } from 'svelte/easing';
   import type { TransitionConfig } from 'svelte/transition';
   /** A row runs `run`, or (with `children`) opens a submenu instead. */
@@ -16,7 +17,19 @@
       left: Math.min(x, window.innerWidth - r.width - 8),
       top: Math.min(y, window.innerHeight - r.height - 8),
     };
-    menu.querySelector('button')?.focus();
+  });
+
+  // Keyboard: the first row takes focus once the menu is up (the highlight follows it), and focus
+  // goes back to where it was (the card) when the menu closes, unless something else took it
+  // meanwhile (a dialog or the player opened by the chosen row).
+  onMount(() => {
+    const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => menu.querySelector<HTMLElement>(':scope > button')?.focus({ preventScroll: true }));
+    return () => {
+      cancelAnimationFrame(frame);
+      const a = document.activeElement;
+      if (returnTo?.isConnected && (!a || a === document.body || menu.contains(a) || sub?.contains(a))) returnTo.focus({ preventScroll: true });
+    };
   });
 
   // The open submenu: which row it belongs to, and where that row is.
@@ -37,7 +50,7 @@
       subPos = { left: -9999, top: 0 }; // measured off-screen first, then placed
       open = { index, row: row.getBoundingClientRect() };
     }
-    if (focus) requestAnimationFrame(() => sub?.querySelector('button')?.focus());
+    if (focus) requestAnimationFrame(() => sub?.querySelector<HTMLElement>(':scope > button')?.focus({ preventScroll: true }));
   }
 
   function choose(item: MenuItem, index: number, e: MouseEvent) {
@@ -57,6 +70,14 @@
     e.stopPropagation();
     if (open) closeSub();
     else onclose();
+  }
+
+  // Pointer onto a plain row closes the submenu; focus inside it moves to that row, not to <body>.
+  function leaveSub(row: HTMLElement) {
+    if (!open) return;
+    const focusInSub = !!sub?.contains(document.activeElement);
+    open = null;
+    if (focusInSub) row.focus({ preventScroll: true });
   }
 
   function closeSub() {
@@ -97,8 +118,14 @@
       if (!was) { void hl.offsetWidth; hl.style.transition = ''; }
       box.classList.add('hl-on');
     };
-    const leave = () => { if (!box.contains(document.activeElement)) box.classList.remove('hl-on'); };
-    const out = (e: FocusEvent) => { if (!box.contains(e.relatedTarget as Node | null)) box.classList.remove('hl-on'); };
+    const leave = () => {
+      if (box.contains(document.activeElement)) return;
+      // The pointer went into the open submenu: the Game row keeps the highlight.
+      const expanded = box.querySelector<HTMLElement>(':scope > .expanded');
+      if (expanded) go({ target: expanded } as unknown as Event);
+      else box.classList.remove('hl-on');
+    };
+    const out = (e: FocusEvent) => { if (!box.contains(e.relatedTarget as Node | null) && !box.querySelector(':scope > .expanded')) box.classList.remove('hl-on'); };
     box.addEventListener('pointerover', go);
     box.addEventListener('focusin', go);
     box.addEventListener('pointerleave', leave);
@@ -138,7 +165,7 @@
       class:danger={item.danger}
       class:parent={item.children}
       class:expanded={open?.index === i}
-      onpointerenter={(e) => (item.children ? openSub(i, e.currentTarget) : (open = null))}
+      onpointerenter={(e) => (item.children ? openSub(i, e.currentTarget) : leaveSub(e.currentTarget))}
       onclick={(e) => choose(item, i, e)}
     ><span class="label">{item.label}</span>{#if item.children}<span class="chev" aria-hidden="true">▸</span>{/if}</button>
   {/each}
