@@ -144,13 +144,43 @@
       if (s) { background = s.keepRunningInBackground; autostart = s.startWithWindows; }
     }
   }
+
+  // The sheet is modal: ✕ takes focus when it opens, Tab stays inside, Esc closes it, and focus
+  // goes back to what opened it (the ⚙ button) when it closes.
+  let sheetEl = $state<HTMLDivElement>();
+  let closeBtn = $state<HTMLButtonElement>();
+  const opener = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+  $effect(() => { closeBtn?.focus(); });
+  $effect(() => () => { if (opener?.isConnected) opener.focus(); });
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    // A dialog or menu opened on top of the sheet handles its own Esc.
+    const others = [...document.querySelectorAll('[aria-modal="true"], [role="menu"]')].filter((el) => el !== sheetEl);
+    if (others.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onclose();
+  }
+
+  /** Keep Tab inside the sheet. */
+  function trap(e: KeyboardEvent) {
+    if (e.key !== 'Tab' || !sheetEl) return;
+    const items = [...sheetEl.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')];
+    if (items.length === 0) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <div class="backdrop" onclick={onclose} role="presentation" transition:fade></div>
-<div class="sheet" role="dialog" aria-label="Settings" transition:sheet>
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1" bind:this={sheetEl} onkeydown={trap} transition:sheet>
   <header>
     <h2>Clip folders</h2>
-    <button class="icon" onclick={onclose} aria-label="Close settings">✕</button>
+    <button class="icon" bind:this={closeBtn} onclick={onclose} aria-label="Close settings">✕</button>
   </header>
   <p class="hint">ClipDeck shows every .mp4 directly inside these folders.</p>
   <ul bind:this={list}>

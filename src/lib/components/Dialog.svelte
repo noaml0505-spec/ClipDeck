@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
+  import { confirmFlow } from '$lib/confirm';
   import { nameError } from '$lib/names';
   import { fade, pop } from '$lib/motion';
   import { result } from '$lib/feedback';
@@ -21,9 +22,6 @@
     onconfirm: (value: string) => Promise<void> | void;
     onclose: () => void;
   } = $props();
-
-  /** How long a danger confirm's check stays before the dialog closes (actions never wait longer). */
-  const RESULT_MS = 400;
 
   // The field starts from the value given when the dialog opened; later prop changes don't reset typing.
   const start = untrack(() => initialValue);
@@ -60,18 +58,19 @@
     if (invalid || busy || done) return;
     busy = true;
     error = '';
-    try {
-      await onconfirm(value.trim());
-    } catch (e) {
-      error = String(e);
-      busy = false;
-      return;
-    }
+    const failed = await confirmFlow({
+      action: () => onconfirm(value.trim()),
+      danger,
+      close: () => { busy = false; onclose(); },
+      showDone: () => { busy = false; done = true; doneKey++; },
+      later: (fn, ms) => (closeTimer = setTimeout(fn, ms)),
+    });
+    if (failed === null) return;
+    error = failed;
     busy = false;
-    if (!danger) return onclose();
-    done = true;
-    doneKey++;
-    closeTimer = setTimeout(onclose, RESULT_MS);
+    // The confirm button was disabled while busy, so focus fell to <body>: put it back.
+    await tick();
+    (input ?? confirmBtn)?.focus();
   }
 
   /** Keep Tab inside the dialog. */
