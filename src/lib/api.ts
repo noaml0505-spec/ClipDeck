@@ -42,7 +42,10 @@ export const readAudioTrack = (path: string, track: number) =>
 
 export const setFavorite = (path: string, on: boolean) => invoke<Settings>('set_favorite', { path, on });
 export const renameClip = (path: string, name: string) => invoke<string>('rename_clip', { path, name });
-export const deleteClip = (path: string) => invoke<void>('delete_clip', { path });
+/** A clip `deleteClips` couldn't move to the Recycle Bin, and why. */
+export type DeleteFailure = { path: string; error: string };
+/** Moves clips to the Recycle Bin (one rescan); resolves with the ones that failed. */
+export const deleteClips = (paths: string[]) => invoke<DeleteFailure[]>('delete_clips', { paths });
 /** Tag clips by hand (`game` null = Not a game); `clear` returns them to automatic tagging. */
 export const setGame = (paths: string[], game: string | null, clear = false) =>
   invoke<void>('set_game', { paths, game, clear });

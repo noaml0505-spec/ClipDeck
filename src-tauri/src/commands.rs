@@ -83,7 +83,28 @@ pub fn tag_after_edit(store: &mut TagStore, src: &str, out: &str, out_size: u64,
 /// missing right now (unplugged drive).
 fn orphan_keeper(folders: &[String]) -> impl Fn(&str) -> bool {
     let missing: Vec<String> = folders.iter().filter(|f| !Path::new(f).is_dir()).cloned().collect();
-    move |path| Path::new(path).exists() || library::in_folders(Path::new(path), &missing)
+    // The missing-root check first: stat'ing a path on an unplugged drive can be slow.
+    move |path| library::in_folders(Path::new(path), &missing) || Path::new(path).exists()
+}
+
+/// Reconciles `tags` against `present` without holding the lock during `keep`'s file-system
+/// checks: the orphan keys are gathered under the lock, checked with it released, then applied
+/// under it again. A tag that became an orphan meanwhile was not checked, so it is kept.
+/// `save` runs under the lock if anything changed. Returns whether anything changed.
+fn reconcile_unlocked(
+    tags: &Mutex<TagStore>,
+    present: &[(String, u64)],
+    keep: impl Fn(&str) -> bool,
+    save: impl FnOnce(&TagStore),
+) -> bool {
+    let candidates = tags.lock().unwrap().orphan_keys(present);
+    let droppable: std::collections::HashSet<String> = candidates.into_iter().filter(|k| !keep(k)).collect();
+    let mut tags = tags.lock().unwrap();
+    let changed = tags.reconcile(present, |k| !droppable.contains(k));
+    if changed {
+        save(&tags);
+    }
+    changed
 }
 
 fn catalog(state: &AppState) -> Arc<Catalog> {
@@ -144,11 +165,9 @@ impl GameResolver {
 /// Re-key / prune tags against a completed scan's clips; saves games.json if anything changed.
 fn reconcile_tags(state: &AppState, folders: &[String], clips: &[ClipInfo]) {
     let present: Vec<(String, u64)> = clips.iter().map(|c| (c.path.clone(), c.size)).collect();
-    let keep = orphan_keeper(folders);
-    let mut tags = state.tags.lock().unwrap();
-    if tags.reconcile(&present, keep) {
+    reconcile_unlocked(&state.tags, &present, orphan_keeper(folders), |tags| {
         let _ = tags.save(&settings::games_path());
-    }
+    });
 }
 
 /// Watcher callback for a newly created clip (notify thread): read the foreground program now,
@@ -520,14 +539,51 @@ pub async fn copy_clip(app: AppHandle, path: String) -> Result<(), String> {
     blocking(move || crate::clipboard::copy_file(&clip_path(&app, &path)?)).await?
 }
 
+/// A clip `delete_clips` couldn't delete, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DeleteFailure {
+    pub path: String,
+    pub error: String,
+}
+
+/// Runs `delete` on every path (a failure doesn't stop the rest), then, if any was deleted,
+/// `finish` once with the deleted paths. Returns the failures; an error from `finish`.
+pub fn delete_each(
+    paths: &[String],
+    delete: impl Fn(&str) -> Result<(), String>,
+    finish: impl FnOnce(&[String]) -> Result<(), String>,
+) -> Result<Vec<DeleteFailure>, String> {
+    let mut done = Vec::new();
+    let mut failed = Vec::new();
+    for p in paths {
+        match delete(p) {
+            Ok(()) => done.push(p.clone()),
+            Err(error) => failed.push(DeleteFailure { path: p.clone(), error }),
+        }
+    }
+    if !done.is_empty() {
+        finish(&done)?;
+    }
+    Ok(failed)
+}
+
+/// Moves clips to the Recycle Bin, then updates favorites and tags and rescans once.
+/// Returns the clips that couldn't be moved.
 #[tauri::command]
-pub async fn delete_clip(app: AppHandle, path: String) -> Result<(), String> {
+pub async fn delete_clips(app: AppHandle, paths: Vec<String>) -> Result<Vec<DeleteFailure>, String> {
     blocking(move || {
-        crate::files::trash_clip(&clip_path(&app, &path)?)?;
-        update_settings(&app, |s| s.favorites.retain(|f| !f.eq_ignore_ascii_case(&path)))?;
-        update_tags(&app, |t| t.remove(&path))?;
-        notify_library(&app);
-        Ok(())
+        delete_each(
+            &paths,
+            |p| crate::files::trash_clip(&clip_path(&app, p)?),
+            |done| {
+                let is_done = |f: &String| done.iter().any(|d| d.eq_ignore_ascii_case(f));
+                let favorites = update_settings(&app, |s| s.favorites.retain(|f| !is_done(f)));
+                let tags = update_tags(&app, |t| done.iter().for_each(|d| t.remove(d)));
+                // The files are gone either way: the library must show it.
+                notify_library(&app);
+                favorites.and(tags).map(|_| ())
+            },
+        )
     })
     .await?
 }
@@ -660,5 +716,53 @@ mod tests {
         assert!(keep("z:\\unplugged\\clips\\sub\\a.mp4"), "drive unplugged");
         assert!(!keep(&d.path().join("gone.mp4").to_string_lossy()));
         assert!(!keep("Z:\\Unplugged\\ClipsOther\\a.mp4"));
+    }
+
+    #[test]
+    fn reconcile_checks_files_without_the_lock() {
+        let tags = Mutex::new(TagStore::default());
+        {
+            let mut t = tags.lock().unwrap();
+            t.set("C:\\Clips\\gone.mp4", 1, Some("Halo".into()), Source::Manual);
+            t.set("C:\\Clips\\kept.mp4", 1, Some("Halo".into()), Source::Manual);
+            t.set("C:\\Clips\\here.mp4", 1, Some("Halo".into()), Source::Manual);
+        }
+        let present = vec![("C:\\Clips\\here.mp4".to_string(), 1)];
+        let checked = std::cell::RefCell::new(Vec::new());
+        let keep = |k: &str| {
+            assert!(tags.try_lock().is_ok(), "keep runs with the tags lock released");
+            checked.borrow_mut().push(k.to_string());
+            k.ends_with("kept.mp4")
+        };
+        let saves = std::cell::Cell::new(0);
+        assert!(reconcile_unlocked(&tags, &present, keep, |_| saves.set(saves.get() + 1)));
+        assert_eq!(saves.get(), 1);
+        let t = tags.lock().unwrap();
+        assert!(t.get("C:\\Clips\\gone.mp4").is_none());
+        assert!(t.get("C:\\Clips\\kept.mp4").is_some());
+        assert!(t.get("C:\\Clips\\here.mp4").is_some());
+        assert!(!checked.borrow().iter().any(|k| k.ends_with("here.mp4")), "present clips aren't stat'ed");
+    }
+
+    #[test]
+    fn delete_each_reports_failures_and_finishes_once() {
+        let paths: Vec<String> = ["a.mp4", "bad.mp4", "c.mp4"].iter().map(|s| s.to_string()).collect();
+        let finished = std::cell::RefCell::new(Vec::new());
+        let failed = delete_each(
+            &paths,
+            |p| if p == "bad.mp4" { Err("locked".into()) } else { Ok(()) },
+            |done| {
+                finished.borrow_mut().push(done.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(failed, vec![DeleteFailure { path: "bad.mp4".into(), error: "locked".into() }]);
+        assert_eq!(*finished.borrow(), vec![vec!["a.mp4".to_string(), "c.mp4".to_string()]], "one finish (one rescan)");
+        // Nothing deleted: no finish, no rescan.
+        let failed = delete_each(&paths[1..2], |_| Err("locked".into()), |_| panic!("must not finish")).unwrap();
+        assert_eq!(failed.len(), 1);
+        // A bookkeeping error is reported.
+        assert_eq!(delete_each(&paths[..1], |_| Ok(()), |_| Err("disk full".into())), Err("disk full".to_string()));
     }
 }

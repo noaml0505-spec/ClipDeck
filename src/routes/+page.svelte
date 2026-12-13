@@ -2,8 +2,8 @@
   import '../app.css';
   import { onMount } from 'svelte';
   import {
-    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite, setGame,
-    type ClipInfo, type Settings,
+    checkUpdate, copyClip, deleteClips, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite, setGame,
+    type ClipInfo, type DeleteFailure, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
   import { commonGame, groupByGame, NOT_A_GAME, normalizeGame } from '$lib/games';
@@ -159,7 +159,7 @@
     }
   }
 
-  /** Moves `cs` to the Recycle Bin one by one; on a failure the rest stay and the error is thrown. */
+  /** Moves `cs` to the Recycle Bin in one call; the ones that failed stay in the dialog and the error is thrown. */
   async function confirmDelete(cs: ClipInfo[]) {
     const gone = new Set(cs.map((c) => c.path));
     const wasOpen = openPath !== null && gone.has(openPath);
@@ -170,17 +170,17 @@
       next = (playList.slice(i + 1).find((x) => !gone.has(x.path)) ?? playList.slice(0, i).findLast((x) => !gone.has(x.path)))?.path ?? null;
       overlay?.release();
     }
-    const done = new Set<string>();
-    let failure: unknown = null;
-    for (const c of cs) {
-      try {
-        await deleteClip(c.path);
-        done.add(c.path);
-      } catch (e) {
-        failure = e;
-        break;
-      }
+    let failed: DeleteFailure[];
+    try {
+      failed = await deleteClips(cs.map((c) => c.path));
+    } catch (e) {
+      // Files may be gone but favorites/tags weren't saved; the rescan updates the list.
+      settings = await getSettings().catch(() => settings);
+      if (wasOpen) overlay?.restore();
+      throw e;
     }
+    const bad = new Set(failed.map((f) => f.path));
+    const done = new Set(cs.map((c) => c.path).filter((p) => !bad.has(p)));
     if (done.size > 0) {
       clips = clips.filter((x) => !done.has(x.path));
       if (selected.size > 0) selected = new Set([...selected].filter((p) => !done.has(p)));
@@ -190,10 +190,10 @@
       if (done.has(openPath!)) openPath = next;
       else overlay?.restore();
     }
-    if (failure !== null) {
-      if (cs.length === 1) throw failure;
-      dialog = { kind: 'delete', clips: cs.filter((c) => !done.has(c.path)) };
-      throw `Moved ${done.size} of ${cs.length} clips. ${failure}`;
+    if (failed.length > 0) {
+      if (cs.length === 1) throw failed[0].error;
+      dialog = { kind: 'delete', clips: cs.filter((c) => bad.has(c.path)) };
+      throw `Moved ${done.size} of ${cs.length} clips. ${failed[0].error}`;
     }
     dialog = null;
   }
