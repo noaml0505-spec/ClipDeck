@@ -2,11 +2,12 @@
   import '../app.css';
   import { onMount } from 'svelte';
   import {
-    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite,
+    checkUpdate, copyClip, deleteClip, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite, setGame,
     type ClipInfo, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
-  import { groupByGame, normalizeGame } from '$lib/games';
+  import { commonGame, groupByGame, NOT_A_GAME, normalizeGame } from '$lib/games';
+  import { range, toggle } from '$lib/selection';
   import { isScanning, LibraryView } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
@@ -34,8 +35,12 @@
   }
   let openPath = $state<string | null>(null);
   let showSettings = $state(false);
-  let menu = $state<{ clip: ClipInfo; x: number; y: number } | null>(null);
-  let dialog = $state<{ kind: 'rename' | 'delete'; clip: ClipInfo } | null>(null);
+  // The clips a right-click acts on: the clicked one, or the whole selection it belongs to.
+  let menu = $state<{ clips: ClipInfo[]; x: number; y: number } | null>(null);
+  let dialog = $state<{ kind: 'rename'; clip: ClipInfo } | { kind: 'delete' | 'game'; clips: ClipInfo[] } | null>(null);
+  // Multi-selection (Ctrl/Shift+click): clip paths, plus the clip a Shift+click range starts from.
+  let selected = $state<Set<string>>(new Set());
+  let anchor: string | null = null;
   let toast = $state('');
   let problem = $state<string | null>(null);
   let favPops = $state(0);
@@ -154,24 +159,86 @@
     }
   }
 
-  async function confirmDelete(c: ClipInfo) {
-    const wasOpen = openPath === c.path;
+  /** Moves `cs` to the Recycle Bin one by one; on a failure the rest stay and the error is thrown. */
+  async function confirmDelete(cs: ClipInfo[]) {
+    const gone = new Set(cs.map((c) => c.path));
+    const wasOpen = openPath !== null && gone.has(openPath);
     let next: string | null = null;
     if (wasOpen) {
-      const i = playList.findIndex((x) => x.path === c.path);
-      next = (playList[i + 1] ?? playList[i - 1])?.path ?? null;
+      // The player moves on to the nearest clip that stays.
+      const i = playList.findIndex((x) => x.path === openPath);
+      next = (playList.slice(i + 1).find((x) => !gone.has(x.path)) ?? playList.slice(0, i).findLast((x) => !gone.has(x.path)))?.path ?? null;
       overlay?.release();
     }
-    try {
-      await deleteClip(c.path);
-      clips = clips.filter((x) => x.path !== c.path);
-      if (wasOpen) openPath = next;
-      settings = await getSettings();
-      dialog = null;
-    } catch (e) {
-      if (wasOpen) overlay?.restore();
-      throw e;
+    const done = new Set<string>();
+    let failure: unknown = null;
+    for (const c of cs) {
+      try {
+        await deleteClip(c.path);
+        done.add(c.path);
+      } catch (e) {
+        failure = e;
+        break;
+      }
     }
+    if (done.size > 0) {
+      clips = clips.filter((x) => !done.has(x.path));
+      if (selected.size > 0) selected = new Set([...selected].filter((p) => !done.has(p)));
+      settings = await getSettings();
+    }
+    if (wasOpen) {
+      if (done.has(openPath!)) openPath = next;
+      else overlay?.restore();
+    }
+    if (failure !== null) {
+      if (cs.length === 1) throw failure;
+      dialog = { kind: 'delete', clips: cs.filter((c) => !done.has(c.path)) };
+      throw `Moved ${done.size} of ${cs.length} clips. ${failure}`;
+    }
+    dialog = null;
+  }
+
+  async function addFavorites(cs: ClipInfo[]) {
+    try {
+      for (const c of cs) if (!isFav(c)) settings = await setFavorite(c.path, true);
+    } catch (e) {
+      showToast(`Couldn't update favorites: ${e}`);
+    }
+  }
+
+  async function tagGame(cs: ClipInfo[], game: string | null, clear = false) {
+    try {
+      await setGame(cs.map((c) => c.path), game, clear);
+    } catch (e) {
+      showToast(`Couldn't set the game: ${e}`);
+    }
+  }
+
+  function clearSelection() {
+    if (selected.size > 0) selected = new Set();
+    anchor = null;
+  }
+
+  // Ctrl+click toggles a card, Shift+click selects from the last Ctrl/Shift-clicked card, a plain
+  // click opens the player (and drops the selection).
+  function clickCard(index: number, e: MouseEvent) {
+    const path = ordered[index].path;
+    if (e.ctrlKey || e.metaKey) {
+      selected = toggle(selected, path);
+      anchor = path;
+    } else if (e.shiftKey) {
+      anchor ??= path;
+      selected = range(ordered.map((c) => c.path), anchor, path);
+    } else {
+      clearSelection();
+      openPath = path;
+    }
+  }
+
+  // Right-click on a card of a multi-selection acts on all selected clips that are shown.
+  function openMenu(clip: ClipInfo, e: MouseEvent) {
+    const all = selected.size > 1 && selected.has(clip.path) ? ordered.filter((c) => selected.has(c.path)) : [clip];
+    menu = { clips: all, x: e.clientX, y: e.clientY };
   }
 
   async function edited(path: string) {
@@ -180,13 +247,41 @@
     openPath = path;
   }
 
-  function menuItems(c: ClipInfo): MenuItem[] {
+  function gameMenu(cs: ClipInfo[]): MenuItem {
+    // ✓ only when every target already has that tag.
+    const shared = commonGame(cs);
+    const sharedKey = shared?.game != null ? normalizeGame(shared.game) : null;
+    return {
+      label: 'Game',
+      children: [
+        ...games.filter((g) => g.key.startsWith('game:')).map((g) => ({
+          label: g.label,
+          checked: sharedKey === normalizeGame(g.label),
+          run: () => tagGame(cs, g.label),
+        })),
+        { label: NOT_A_GAME, checked: shared !== null && shared.game === null, run: () => tagGame(cs, null) },
+        { label: '+ New game…', run: () => (dialog = { kind: 'game', clips: cs }) },
+        { label: 'Clear', run: () => tagGame(cs, null, true) },
+      ],
+    };
+  }
+
+  function menuItems(cs: ClipInfo[]): MenuItem[] {
+    if (cs.length > 1) {
+      return [
+        gameMenu(cs),
+        { label: 'Add to favorites', run: () => addFavorites(cs) },
+        { label: `Delete… (${cs.length} clips)`, danger: true, run: () => (dialog = { kind: 'delete', clips: cs }) },
+      ];
+    }
+    const c = cs[0];
     return [
       { label: 'Open', run: () => (openPath = c.path) },
       { label: 'Rename…', run: () => (dialog = { kind: 'rename', clip: c }) },
+      gameMenu(cs),
       { label: isFav(c) ? 'Remove from favorites' : 'Add to favorites', run: () => toggleFavorite(c) },
       { label: 'Copy file', run: () => copy(c).then(() => showToast('Copied. Paste it into Discord with Ctrl+V.'), (e) => showToast(String(e))) },
-      { label: 'Delete…', danger: true, run: () => (dialog = { kind: 'delete', clip: c }) },
+      { label: 'Delete…', danger: true, run: () => (dialog = { kind: 'delete', clips: cs }) },
     ];
   }
 </script>
@@ -269,8 +364,9 @@
         clips={ordered}
         {groupBy}
         {favorites}
-        onopen={(i) => (openPath = ordered[i].path)}
-        oncontext={(clip, e) => (menu = { clip, x: e.clientX, y: e.clientY })}
+        {selected}
+        onopen={clickCard}
+        oncontext={openMenu}
         onfavorite={toggleFavorite}
       />
     {/if}
@@ -288,13 +384,13 @@
     onfavorite={() => toggleFavorite(playList[openIndex])}
     oncopy={() => copy(playList[openIndex])}
     onrename={() => (dialog = { kind: 'rename', clip: playList[openIndex] })}
-    ondelete={() => (dialog = { kind: 'delete', clip: playList[openIndex] })}
+    ondelete={() => (dialog = { kind: 'delete', clips: [playList[openIndex]] })}
     onedited={edited}
   />
 {/if}
 
 {#if menu}
-  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clip)} onclose={() => (menu = null)} />
+  <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.clips)} onclose={() => (menu = null)} />
 {/if}
 
 {#if dialog?.kind === 'rename'}
@@ -302,10 +398,18 @@
   <Dialog title="Rename clip" confirmLabel="Rename" initialValue={c.name}
     onconfirm={(name) => confirmRename(c, name)} oncancel={() => (dialog = null)} />
 {:else if dialog?.kind === 'delete'}
-  {@const c = dialog.clip}
-  <Dialog title={`Move "${c.name}" to the Recycle Bin?`} message="You can restore it from the Recycle Bin later."
-    confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(c)} oncancel={() => (dialog = null)} />
+  {@const cs = dialog.clips}
+  <Dialog title={cs.length === 1 ? `Move "${cs[0].name}" to the Recycle Bin?` : `Move ${cs.length} clips to the Recycle Bin?`}
+    message={`You can restore ${cs.length === 1 ? 'it' : 'them'} from the Recycle Bin later.`}
+    confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(cs)} oncancel={() => (dialog = null)} />
+{:else if dialog?.kind === 'game'}
+  {@const cs = dialog.clips}
+  <Dialog title="New game" message={cs.length === 1 ? `Tag "${cs[0].name}" with a new game.` : `Tag ${cs.length} clips with a new game.`}
+    confirmLabel="Tag" initialValue="" validate={(v) => (v.trim() ? null : "Name can't be empty.")}
+    onconfirm={async (name) => { await setGame(cs.map((c) => c.path), name); dialog = null; }} oncancel={() => (dialog = null)} />
 {/if}
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !dialog && !openPath && !showSettings) clearSelection(); }} />
 
 {#if showSettings}
   <SettingsPanel

@@ -6,10 +6,13 @@
   import Icon from './Icon.svelte';
   import Slice from './Slice.svelte';
 
-  let { clip, favorite, onopen, oncontext, onfavorite }: {
+  let { clip, favorite, selected = false, onopen, oncontext, onfavorite }: {
     clip: ClipInfo;
     favorite: boolean;
-    onopen: () => void;
+    /** Part of the multi-selection: drawn with an amber ring. */
+    selected?: boolean;
+    /** Gets the click, so Ctrl/Shift+click can select instead of opening. */
+    onopen: (e: MouseEvent) => void;
     oncontext: (e: MouseEvent) => void;
     onfavorite: () => void;
   } = $props();
@@ -20,8 +23,8 @@
   let game = $derived(gameLabel(clip));
 </script>
 
-<div class="card">
-<button class="open" onclick={onopen} oncontextmenu={(e) => { e.preventDefault(); oncontext(e); }} title={clip.name}>
+<div class="card" class:selected>
+<button class="open" onclick={onopen} onmousedown={(e) => e.shiftKey && e.preventDefault()} oncontextmenu={(e) => { e.preventDefault(); oncontext(e); }} title={clip.name}>
   <div class="thumb">
     {#if clip.thumb}
       <img src={assetUrl(clip.thumb)} alt="" loading="lazy" decoding="async" draggable="false" class:loaded onload={() => (loaded = true)} />
@@ -81,6 +84,8 @@
     transition: box-shadow 120ms ease;
   }
   .card:hover .thumb { box-shadow: 0 0 0 2px var(--amber); }
+  /* Selected: a steady, thicker ring with a soft glow, so it reads apart from the hover ring. */
+  .card.selected .thumb { box-shadow: 0 0 0 3px var(--amber), 0 0 22px rgb(245 180 60 / 0.35); }
   img {
     width: 100%;
     height: 100%;

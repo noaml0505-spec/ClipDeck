@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ClipInfo, GameSource } from './api';
-import { gameCounts, gameLabel, groupByGame, NOT_A_GAME, UNTAGGED } from './games';
+import { commonGame, gameCounts, gameLabel, groupByGame, NOT_A_GAME, UNTAGGED } from './games';
 
 let t = 1000;
 const clip = (name: string, game: string | null, gameSource: GameSource = game ? 'detected' : 'none'): ClipInfo => ({
@@ -55,5 +55,16 @@ describe('groupByGame', () => {
   it('keeps keys unique when a game is named like a bucket', () => {
     const keys = groupByGame([clip('g', 'Untagged'), clip('u', null), clip('h', 'Not a game'), clip('n', null, 'manual')]).map((g) => g.key);
     expect(new Set(keys).size).toBe(4);
+  });
+});
+
+describe('commonGame', () => {
+  it('common_game_only_when_all_targets_share_it', () => {
+    expect(commonGame([clip('a', 'Fortnite'), clip('b', 'fort nite', 'manual')])).toEqual({ game: 'Fortnite' });
+    expect(commonGame([clip('a', null, 'manual'), clip('b', null, 'detected')])).toEqual({ game: null });
+    expect(commonGame([clip('a', 'Fortnite'), clip('b', 'Valorant')])).toBeNull();
+    expect(commonGame([clip('a', 'Fortnite'), clip('b', null, 'manual')])).toBeNull();
+    expect(commonGame([clip('a', null)])).toBeNull(); // Untagged: nothing to tick
+    expect(commonGame([])).toBeNull();
   });
 });

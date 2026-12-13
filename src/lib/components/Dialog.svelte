@@ -2,13 +2,15 @@
   import { nameError } from '$lib/names';
   import { fade, pop, reveal } from '$lib/motion';
 
-  /** A confirm dialog, or (with `initialValue`) a single-field rename dialog. */
-  let { title, message = '', confirmLabel, danger = false, initialValue, onconfirm, oncancel }: {
+  /** A confirm dialog, or (with `initialValue`) a single-field text dialog, checked by `validate` (file-name rules by default). */
+  let { title, message = '', confirmLabel, danger = false, initialValue, validate = nameError, onconfirm, oncancel }: {
     title: string;
     message?: string;
     confirmLabel: string;
     danger?: boolean;
     initialValue?: string;
+    /** The problem with the typed text, or null when it is fine. */
+    validate?: (value: string) => string | null;
     onconfirm: (value: string) => Promise<void> | void;
     oncancel: () => void;
   } = $props();
@@ -19,7 +21,7 @@
   let input = $state<HTMLInputElement>();
   let confirmBtn = $state<HTMLButtonElement>();
   const isInput = initialValue !== undefined;
-  let invalid = $derived(isInput ? nameError(value) : null);
+  let invalid = $derived(isInput ? validate(value) : null);
 
   $effect(() => {
     if (input) { input.focus(); input.select(); } else confirmBtn?.focus();

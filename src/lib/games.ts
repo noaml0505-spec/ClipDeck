@@ -47,3 +47,16 @@ export function groupByGame(clips: ClipInfo[]): GameGroup[] {
 export function gameCounts(clips: ClipInfo[]): { label: string; count: number }[] {
   return groupByGame(clips).map((g) => ({ label: g.label, count: g.items.length }));
 }
+
+/**
+ * The tag every clip in `clips` shares, for the ✓ in the Game ▸ menu: `{ game: name }` (as the
+ * first clip spells it), `{ game: null }` when all are Not a game, otherwise (mixed, Untagged or
+ * empty) `null`.
+ */
+export function commonGame(clips: ClipInfo[]): { game: string | null } | null {
+  if (clips.length === 0) return null;
+  const key = (c: ClipInfo) => (c.game !== null ? `game:${normalizeGame(c.game)}` : c.gameSource === 'none' ? null : 'not-a-game');
+  const first = key(clips[0]);
+  if (first === null || clips.some((c) => key(c) !== first)) return null;
+  return { game: clips[0].game };
+}

@@ -7,12 +7,14 @@
   import ClipCard from './ClipCard.svelte';
   import Slice from './Slice.svelte';
 
-  let { clips, groupBy = 'day', favorites, onopen, oncontext, onfavorite }: {
+  let { clips, groupBy = 'day', favorites, selected, onopen, oncontext, onfavorite }: {
     /** Newest first; in Game grouping already in `groupByGame` order. */
     clips: ClipInfo[];
     groupBy?: 'day' | 'game';
     favorites: Set<string>;
-    onopen: (index: number) => void;
+    /** Paths of the multi-selected clips. */
+    selected: Set<string>;
+    onopen: (index: number, e: MouseEvent) => void;
     oncontext: (clip: ClipInfo, e: MouseEvent) => void;
     onfavorite: (clip: ClipInfo) => void;
   } = $props();
@@ -43,7 +45,8 @@
   <ClipCard
     {clip}
     favorite={favorites.has(clip.path.toLowerCase())}
-    onopen={() => onopen(index)}
+    selected={selected.has(clip.path)}
+    onopen={(e) => onopen(index, e)}
     oncontext={(e) => oncontext(clip, e)}
     onfavorite={() => onfavorite(clip)}
   />
