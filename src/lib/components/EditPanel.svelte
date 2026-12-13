@@ -136,9 +136,9 @@
 
 <style>
   .panel { display: flex; flex-direction: column; gap: 12px; padding: 0 48px; }
-  .bar { position: relative; height: 34px; border-radius: 6px; background: var(--surface-2); cursor: pointer; touch-action: none; }
-  .outside { position: absolute; top: 0; bottom: 0; background: rgb(8 9 12 / 0.55); border-radius: 6px; }
-  .range { position: absolute; top: 0; bottom: 0; box-shadow: inset 0 0 0 2px var(--amber); border-radius: 6px; }
+  .bar { position: relative; height: 34px; border-radius: var(--r-sm); corner-shape: squircle; background: var(--surface-2); cursor: pointer; touch-action: none; }
+  .outside { position: absolute; top: 0; bottom: 0; background: rgb(8 9 12 / 0.55); border-radius: var(--r-sm); corner-shape: squircle; }
+  .range { position: absolute; top: 0; bottom: 0; box-shadow: inset 0 0 0 2px var(--amber); border-radius: var(--r-sm); corner-shape: squircle; }
   .cut {
     position: absolute;
     top: 0;
@@ -152,9 +152,10 @@
     height: 18px;
     padding: 0;
     border-radius: 50%;
+    corner-shape: round;
     background: rgb(10 12 16 / 0.8);
     color: var(--text);
-    font-size: 10px;
+    font-size: 12px;
     line-height: 18px;
   }
   .playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
@@ -168,7 +169,8 @@
     margin-left: -6px;
     padding: 0;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
+    corner-shape: squircle;
     background: var(--amber);
     cursor: ew-resize;
   }
@@ -195,12 +197,12 @@
   .len { opacity: 0.8; }
   .keep { display: flex; gap: 14px; margin-left: 6px; }
   .spacer { flex: 1; }
-  button { border: 0; border-radius: 7px; padding: 7px 13px; cursor: pointer; }
+  button { border: 0; border-radius: var(--r-md); corner-shape: squircle; padding: 7px 13px; cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
-  .ghost { background: var(--glass-fill); backdrop-filter: blur(12px) saturate(160%); box-shadow: var(--glass-rim); border-radius: 999px; padding: 7px 16px; }
+  .ghost { background: var(--glass-fill); backdrop-filter: blur(12px) saturate(160%); box-shadow: var(--glass-rim); border-radius: 999px; corner-shape: round; padding: 7px 16px; }
   .ghost:hover:not(:disabled) { box-shadow: var(--glass-rim), 0 0 0 1px rgb(255 255 255 / 0.28); }
-  .primary { background: linear-gradient(180deg, #ffcb5f, var(--amber)); color: #1a1406; font-weight: 600; border-radius: 999px; padding: 7px 16px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 4px 16px rgb(245 180 60 / 0.28); }
-  .progress { width: 180px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .primary { background: linear-gradient(180deg, #ffcb5f, var(--amber)); color: #1a1406; font-weight: 600; border-radius: 999px; corner-shape: round; padding: 7px 16px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 4px 16px rgb(245 180 60 / 0.28); }
+  .progress { width: 180px; height: 6px; border-radius: var(--r-xs); corner-shape: squircle; background: var(--line); overflow: hidden; }
   .progress div { height: 100%; background: var(--amber); transition: width 120ms linear; }
   .error { margin: 0; color: #ff8a7a; }
 </style>

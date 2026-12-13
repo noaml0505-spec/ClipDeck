@@ -78,6 +78,7 @@
     position: relative;
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-thumb);
+    corner-shape: squircle;
     overflow: hidden;
     background: var(--glass-fill);
     box-shadow: var(--glass-rim), 0 8px 24px rgb(0 0 0 / 0.3);
@@ -131,7 +132,8 @@
     display: grid;
     padding: 5px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-md);
+    corner-shape: squircle;
     color: var(--text);
     background: rgb(10 12 16 / 0.72);
     cursor: pointer;
@@ -202,7 +204,8 @@
     right: 8px;
     bottom: 8px;
     padding: 1px 6px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
+    corner-shape: squircle;
     background: rgb(10 12 16 / 0.78);
     font-size: 12px;
     font-variant-numeric: tabular-nums;

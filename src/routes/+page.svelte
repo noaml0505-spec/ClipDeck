@@ -457,7 +457,8 @@
     bottom: 3px;
     left: 3px;
     width: calc(50% - 3px);
-    border-radius: 7px;
+    border-radius: var(--r-md);
+    corner-shape: squircle;
     background: var(--surface-2);
     box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(0 0 0 / 0.3);
     transition: transform var(--dur-slow) var(--ease-spring), background-color var(--dur) var(--ease-out), box-shadow var(--dur);
@@ -472,7 +473,8 @@
     gap: 6px;
     padding: 5px 12px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-md);
+    corner-shape: squircle;
     background: none;
     color: var(--muted);
     cursor: pointer;
@@ -490,7 +492,7 @@
     border-radius: 50%;
     background: var(--surface-2);
     color: var(--muted);
-    font-size: 10px;
+    font-size: 12px;
     cursor: pointer;
   }
   /* ✕ spins a quarter turn, the way a close button "unscrews". */
@@ -504,12 +506,13 @@
   .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
   .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(260px, calc((100% - 3 * 18px) / 4)), 1fr)); gap: 22px 18px; padding-top: 38px; }
   .ghost-thumb, .ghost-line {
-    border-radius: 10px;
+    border-radius: var(--r-lg);
+    corner-shape: squircle;
     background: linear-gradient(100deg, var(--surface) 40%, var(--surface-2) 50%, var(--surface) 60%) 0 0 / 300% 100%;
     animation: shimmer 1.4s linear infinite;
   }
   .ghost-thumb { aspect-ratio: 16 / 9; }
-  .ghost-line { height: 12px; width: 60%; margin-top: 10px; border-radius: 6px; }
+  .ghost-line { height: 12px; width: 60%; margin-top: 10px; border-radius: var(--r-sm); corner-shape: squircle; }
   @keyframes shimmer { to { background-position: -150% 0; } }
   .count { display: inline-block; }
   .later { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring); }
@@ -522,7 +525,8 @@
     right: 10px;
     bottom: 4px;
     height: 2px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
+    corner-shape: squircle;
     background: var(--amber);
     opacity: 0.7;
     transform-origin: left;
@@ -537,7 +541,7 @@
   .count { transition: color var(--dur) var(--ease-out); }
   .count { color: var(--muted); font-size: 13px; }
   .spacer { flex: 1; }
-  .icon { border: 0; background: none; color: var(--muted); padding: 6px; border-radius: 6px; cursor: pointer; display: grid; }
+  .icon { border: 0; background: none; color: var(--muted); padding: 6px; border-radius: var(--r-sm); corner-shape: squircle; cursor: pointer; display: grid; }
   .icon:hover { color: var(--text); background: var(--surface-2); }
   .icon:hover svg { animation: mv-cog 600ms var(--ease-out) forwards; }
   .update {
@@ -551,7 +555,7 @@
   .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); animation: pulse 1.8s var(--ease-out) infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.6); } 100% { box-shadow: 0 0 0 8px rgb(245 180 60 / 0); } }
   .update .muted { color: var(--muted); }
-  .later { border: 0; background: none; color: var(--muted); padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+  .later { border: 0; background: none; color: var(--muted); padding: 6px 10px; border-radius: var(--r-md); corner-shape: squircle; cursor: pointer; }
   .later:hover { color: var(--text); background: var(--surface-2); }
   .primary.small { margin-top: 0; padding: 6px 14px; }
   .problem { padding: 10px 28px; background: rgb(229 83 75 / 0.14); border-bottom: 1px solid rgb(229 83 75 / 0.4); color: #ffb3a8; user-select: text; }
@@ -559,7 +563,7 @@
   .games { position: relative; z-index: 2; padding: 12px 28px 0; }
   main { flex: 1; overflow-y: auto; padding: 24px 28px 40px; }
   .empty { color: var(--muted); margin-top: 18vh; text-align: center; }
-  .primary { margin-top: 8px; border: 0; border-radius: 8px; padding: 9px 16px; background: var(--amber); color: #1a1406; font-weight: 600; cursor: pointer; }
+  .primary { margin-top: 8px; border: 0; border-radius: var(--r-md); corner-shape: squircle; padding: 9px 16px; background: var(--amber); color: #1a1406; font-weight: 600; cursor: pointer; }
   .toast {
     position: fixed;
     z-index: 50;
@@ -567,7 +571,8 @@
     bottom: 28px;
     transform: translateX(-50%);
     padding: 10px 16px;
-    border-radius: 9px;
+    border-radius: var(--r-md);
+    corner-shape: squircle;
     background: var(--surface-2);
     box-shadow: 0 0 0 1px var(--line), 0 12px 30px rgb(0 0 0 / 0.4);
   }

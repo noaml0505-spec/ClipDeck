@@ -160,12 +160,12 @@
   li.empty { color: var(--muted); }
   .gone { color: var(--muted); text-decoration: line-through; }
   .badge { font-style: normal; font-size: 12px; color: #ff8a7a; white-space: nowrap; }
-  button { border: 0; cursor: pointer; border-radius: 6px; }
+  button { border: 0; cursor: pointer; border-radius: var(--r-sm); corner-shape: squircle; }
   .icon { background: none; padding: 4px 8px; color: var(--muted); }
   .icon:hover { color: var(--text); }
   .remove { background: none; color: var(--muted); padding: 4px 8px; }
   .remove:hover { color: #ff8a7a; background: rgb(229 83 75 / 0.12); }
-  li { transition: background-color var(--dur) var(--ease-out), padding var(--dur) var(--ease-spring); border-radius: 6px; }
+  li { transition: background-color var(--dur) var(--ease-out), padding var(--dur) var(--ease-spring); border-radius: var(--r-sm); corner-shape: squircle; }
   li:not(.empty):hover { background: var(--surface-2); padding-left: 8px; padding-right: 4px; }
   .remove { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring); }
   .remove:hover { animation: mv-shake 420ms var(--ease-out); }

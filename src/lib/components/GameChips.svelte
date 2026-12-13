@@ -136,7 +136,7 @@
   .chip.on { color: var(--amber); background: rgb(245 180 60 / 0.16); box-shadow: 0 0 0 1px rgb(245 180 60 / 0.45); }
   .chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
   .more-wrap { position: relative; flex: none; }
-  .caret { display: inline-block; font-size: 10px; transition: transform var(--dur-slow) var(--ease-spring); }
+  .caret { display: inline-block; font-size: 12px; transition: transform var(--dur-slow) var(--ease-spring); }
   .more.open .caret { transform: rotate(180deg); }
   .catcher { position: fixed; inset: 0; z-index: 30; }
   .menu {
@@ -149,7 +149,8 @@
     overflow-y: auto;
     transform-origin: top right;
     padding: 5px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
+    corner-shape: squircle;
     background: var(--glass-fill), rgb(24 26 34 / 0.6);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-rim), 0 12px 30px rgb(0 0 0 / 0.45);
@@ -161,7 +162,8 @@
     width: 100%;
     padding: 7px 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
+    corner-shape: squircle;
     background: none;
     text-align: left;
     cursor: pointer;

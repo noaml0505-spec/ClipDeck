@@ -8,9 +8,29 @@
   --glass-blur: blur(28px) saturate(180%);
   --glass-rim: inset 0 1px 0 rgb(255 255 255 / 0.32), inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.22);
   --text: #e7e9ef;
-  --muted: #8c92a3;
+  /* Clarity: raised from #8c92a3 so secondary text passes 4.5:1 on glass too. */
+  --muted: #a0a6b6;
   --amber: #f5b43c;
-  --radius-thumb: 10px;
+
+  /* Squircle radius scale. Every rounded rectangle uses one of these together with
+     `corner-shape: squircle`; each is ~1.5x the old arc radius so the continuous corner reads as
+     round as before. Capsules (999px) and circles (50%) stay as they are. Nested shapes are
+     concentric: inner radius = outer radius - the gap between them. */
+  --r-xs: 4px;
+  --r-sm: 9px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 24px;
+  --r-2xl: 32px;
+  --radius-thumb: var(--r-lg);
+
+  /* Depth: four elevation levels, and the tight shadow of a control pushed into the glass. */
+  --elev-1: 0 2px 8px rgb(0 0 0 / 0.28);                       /* content (cards) */
+  --elev-2: 0 8px 24px rgb(0 0 0 / 0.36);                      /* floating glass bars */
+  --elev-3: 0 16px 44px rgb(0 0 0 / 0.48), 0 2px 6px rgb(0 0 0 / 0.3); /* menus, popovers */
+  --elev-4: 0 30px 80px rgb(0 0 0 / 0.6), 0 4px 12px rgb(0 0 0 / 0.35); /* dialogs, sheets */
+  --press-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+
   --font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
@@ -42,27 +62,44 @@ html, body {
 
 button { font: inherit; color: inherit; }
 
-/* Every button eases its colours and gives a little under the pointer when pressed.
-   `scale` (not `transform`) so it stacks with components' own transforms.
-   :where() keeps this at zero specificity, so components can still override it. */
+/* The base every button gets (components add their own bespoke motion on top):
+   - hover: a quiet 1px lift;
+   - press: pushed "into" the glass (scale 0.96, shadow tightens);
+   - release: springs back.
+   `translate`/`scale` (not `transform`) so they stack with components' own transforms and the
+   mv-* hover keyframes. :where() keeps this at zero specificity, so components can override it. */
 :where(button, input, select) {
   transition:
     scale var(--dur-fast) var(--ease-spring),
+    translate var(--dur) var(--ease-spring),
     background-color var(--dur) var(--ease-out),
     color var(--dur) var(--ease-out),
     box-shadow var(--dur) var(--ease-out),
     opacity var(--dur) var(--ease-out),
     filter var(--dur) var(--ease-out);
 }
-:where(button):active:not(:disabled) { scale: 0.95; transition-duration: 60ms; }
+:where(button):hover:not(:disabled) { translate: 0 -1px; }
+:where(button):active:not(:disabled) {
+  translate: none;
+  scale: 0.96;
+  box-shadow: var(--press-shadow);
+  transition-duration: 120ms;
+}
 
-:focus-visible { transition: outline-offset var(--dur-fast) var(--ease-spring); }
+/* One focus ring for every focusable; components only adjust the offset where it would be clipped.
+   `outline` follows the element's corner-shape, so squircles get a squircle ring. */
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+  transition: outline-offset var(--dur-fast) var(--ease-spring);
+}
 
 /* Click ripple (see lib/ripple.ts). */
 .ripple-host {
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  corner-shape: inherit;
   overflow: hidden;
   pointer-events: none;
 }
@@ -105,112 +142,57 @@ button { font: inherit; color: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* A small vocabulary of physical hover moves. Each button picks its own (see the components);
-   they all start and end at rest, so they can be replayed every time the pointer comes back. */
+   they all start and end at rest, so they can be replayed every time the pointer comes back.
+   Deference: on whole buttons they move at most 3px and scale at most 1.04 (from the approved demo). */
 @keyframes mv-turn { to { transform: rotate(180deg); } }
-@keyframes mv-jelly {
-  30% { transform: scale(1.14, 0.86); }
-  55% { transform: scale(0.92, 1.1); }
-  78% { transform: scale(1.04, 0.98); }
-}
-@keyframes mv-squash {
-  35% { transform: translateY(2px) scale(1.1, 0.8); }
-  65% { transform: translateY(-3px) scale(0.95, 1.1); }
-}
-@keyframes mv-swing {
-  25% { transform: rotate(-12deg); }
-  55% { transform: rotate(9deg); }
-  78% { transform: rotate(-4deg); }
-}
-@keyframes mv-nudge-r {
-  35% { transform: translateX(6px); }
-  60% { transform: translateX(-1px); }
-  80% { transform: translateX(3px); }
-}
-@keyframes mv-nudge-l {
-  35% { transform: translateX(-6px); }
-  60% { transform: translateX(1px); }
-  80% { transform: translateX(-3px); }
-}
-@keyframes mv-float {
-  40% { transform: translateY(-5px); }
-  70% { transform: translateY(1px); }
-}
-@keyframes mv-chop {
-  30% { transform: translateY(-5px) rotate(-2deg); }
-  52% { transform: translateY(2px) scale(1.06, 0.86); }
-  75% { transform: translateY(-1px); }
-}
-@keyframes mv-skew {
-  30% { transform: skewX(-14deg) translateX(-2px); }
-  60% { transform: skewX(8deg) translateX(1px); }
-}
-/* The old 3D flip made the button edge-on under the pointer, so hover flickered and clicks missed.
-   This one never moves the hit area: a glass sheen sweeps across instead. */
+@keyframes mv-jelly { 30% { transform: scale(1.04, 0.96); } 55% { transform: scale(0.98, 1.03); } 78% { transform: scale(1.01, 0.99); } }
+@keyframes mv-squash { 35% { transform: translateY(1px) scale(1.06, 0.88); } 65% { transform: translateY(-2px) scale(0.97, 1.05); } }
+@keyframes mv-swing { 25% { transform: rotate(-12deg); } 55% { transform: rotate(9deg); } 78% { transform: rotate(-4deg); } }
+@keyframes mv-nudge-r { 35% { transform: translateX(3px); } 60% { transform: translateX(-1px); } 80% { transform: translateX(1.5px); } }
+@keyframes mv-nudge-l { 35% { transform: translateX(-3px); } 60% { transform: translateX(1px); } 80% { transform: translateX(-1.5px); } }
+@keyframes mv-float { 40% { transform: translateY(-3px); } 70% { transform: translateY(0.5px); } }
+@keyframes mv-chop { 30% { transform: translateY(-3px) rotate(-2deg); } 52% { transform: translateY(1px) scale(1.04, 0.9); } 75% { transform: translateY(-1px); } }
+@keyframes mv-skew { 30% { transform: skewX(-14deg) translateX(-2px); } 60% { transform: skewX(8deg) translateX(1px); } }
 @keyframes mv-quarter { to { transform: rotate(90deg); } }
 /* A gear turns one tooth and settles. */
 @keyframes mv-cog { 60% { transform: rotate(75deg); } to { transform: rotate(60deg); } }
 @keyframes mv-sheen { from { background-position: 160% 0; } to { background-position: -60% 0; } }
-@keyframes mv-shake {
-  15% { transform: translateX(-4px) rotate(-1.5deg); }
-  35% { transform: translateX(4px) rotate(1.5deg); }
-  55% { transform: translateX(-3px); }
-  75% { transform: translateX(2px); }
-}
-@keyframes mv-retreat {
-  35% { transform: translateX(-5px) scale(0.95); }
-  70% { transform: translateX(1px) scale(1.01); }
-}
-@keyframes mv-heartbeat {
-  20% { transform: scale(1.2); }
-  40% { transform: scale(1.04); }
-  60% { transform: scale(1.14); }
-}
-@keyframes mv-twirl {
-  50% { transform: rotate(40deg) scale(1.35); }
-  to { transform: rotate(72deg); }
-}
-@keyframes mv-hop-diag {
-  40% { transform: translate(3px, -3px) scale(1.12); }
-  70% { transform: translate(-1px, 1px); }
-}
-@keyframes mv-snip {
-  20% { transform: rotate(-22deg) scale(1.1); }
-  40% { transform: rotate(14deg); }
-  60% { transform: rotate(-16deg); }
-  80% { transform: rotate(6deg); }
-}
-@keyframes mv-dance {
-  25% { transform: translateY(-4px) rotate(10deg); }
-  50% { transform: translateY(0) rotate(-8deg); }
-  75% { transform: translateY(-2px) rotate(4deg); }
-}
-@keyframes mv-buzz {
-  15% { transform: translateX(-2px); }
-  30% { transform: translateX(2px); }
-  45% { transform: translateX(-2px) scale(1.1); }
-  60% { transform: translateX(1px); }
-}
-@keyframes mv-rubber {
-  30% { transform: scale(1.18, 0.88); }
-  50% { transform: scale(0.92, 1.06); }
-  70% { transform: scale(1.05, 0.98); }
-}
-@keyframes mv-glow {
-  from { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.55); }
-  to { box-shadow: 0 0 0 10px rgb(245 180 60 / 0); }
-}
-@keyframes mv-glow-red {
-  from { box-shadow: 0 0 0 0 rgb(229 83 75 / 0.55); }
-  to { box-shadow: 0 0 0 10px rgb(229 83 75 / 0); }
-}
+@keyframes mv-shake { 15% { transform: translateX(-2.5px) rotate(-1deg); } 35% { transform: translateX(2.5px) rotate(1deg); } 55% { transform: translateX(-2px); } 75% { transform: translateX(1px); } }
+@keyframes mv-retreat { 35% { transform: translateX(-3px) scale(0.97); } 70% { transform: translateX(0.5px) scale(1.005); } }
+@keyframes mv-heartbeat { 20% { transform: scale(1.2); } 40% { transform: scale(1.04); } 60% { transform: scale(1.14); } }
+@keyframes mv-twirl { 50% { transform: rotate(40deg) scale(1.15); } to { transform: rotate(72deg); } }
+@keyframes mv-hop-diag { 40% { transform: translate(2px, -2px) scale(1.06); } 70% { transform: translate(-0.5px, 0.5px); } }
+@keyframes mv-snip { 20% { transform: rotate(-22deg) scale(1.1); } 40% { transform: rotate(14deg); } 60% { transform: rotate(-16deg); } 80% { transform: rotate(6deg); } }
+@keyframes mv-dance { 25% { transform: translateY(-2.5px) rotate(9deg); } 50% { transform: translateY(0) rotate(-7deg); } 75% { transform: translateY(-1px) rotate(3deg); } }
+@keyframes mv-buzz { 15% { transform: translateX(-2px); } 30% { transform: translateX(2px); } 45% { transform: translateX(-2px) scale(1.1); } 60% { transform: translateX(1px); } }
+@keyframes mv-rubber { 30% { transform: scale(1.04, 0.95); } 50% { transform: scale(0.98, 1.03); } 70% { transform: scale(1.01, 0.99); } }
+@keyframes mv-glow { from { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.5); } to { box-shadow: 0 0 0 8px rgb(245 180 60 / 0); } }
+@keyframes mv-glow-red { from { box-shadow: 0 0 0 0 rgb(229 83 75 / 0.5); } to { box-shadow: 0 0 0 8px rgb(229 83 75 / 0); } }
+@keyframes mv-bounce-down { 35% { transform: translateY(3px); } 60% { transform: translateY(-1px); } 80% { transform: translateY(1px); } }
+@keyframes mv-cal-flip { 45% { transform: scaleY(0.15); } 100% { transform: scaleY(1); } }
+@keyframes mv-tilt { 30% { transform: rotate(-14deg); } 60% { transform: rotate(8deg); } 85% { transform: rotate(-3deg); } }
+
+/* Press and result moves (see lib/feedback.ts for when results play). */
+@keyframes red-flash { 0% { background: rgb(229 83 75 / 0.55); } 100% { background: rgb(229 83 75 / 0.12); } }
+@keyframes fill { to { transform: scaleX(1); } }
+@keyframes pop-in { from { transform: scale(0.4); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: scale(1); opacity: 1; } }
+@keyframes row-in { from { transform: translateY(-8px) scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes burst { from { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.55); } to { box-shadow: 0 0 0 9px rgb(245 180 60 / 0); } }
+@keyframes burst-off { from { box-shadow: 0 0 0 0 rgb(160 166 182 / 0.4); } to { box-shadow: 0 0 0 7px rgb(160 166 182 / 0); } }
 
 main { scroll-behavior: smooth; }
 
-:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
-
 ::-webkit-scrollbar { width: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 999px; border: 2px solid var(--bg); }
 
+/* Windows "Animation effects" off: nothing moves, everything becomes a short fade, and results
+   (lib/feedback.ts adds `result-fade`) still show. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition-property: opacity, color, background-color, box-shadow, outline-offset !important;
+    transition-duration: 180ms !important;
+    transition-delay: 0s !important;
+  }
+  :active, :hover { scale: 1 !important; translate: none !important; }
 }

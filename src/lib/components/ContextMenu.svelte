@@ -88,7 +88,8 @@
     min-width: 190px;
     transform-origin: top left;
     padding: 5px;
-    border-radius: 16px;
+    border-radius: var(--r-xl);
+    corner-shape: squircle;
     background: var(--glass-fill), rgb(24 26 34 / 0.6);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-rim), 0 12px 30px rgb(0 0 0 / 0.45);
@@ -100,7 +101,8 @@
     width: 100%;
     padding: 7px 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
+    corner-shape: squircle;
     background: none;
     text-align: left;
     cursor: pointer;
@@ -120,7 +122,8 @@
     top: 7px;
     bottom: 7px;
     width: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
+    corner-shape: squircle;
     background: var(--amber);
     transform: scaleY(0);
     transition: transform var(--dur) var(--ease-spring);

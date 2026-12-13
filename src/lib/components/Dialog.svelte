@@ -72,7 +72,8 @@
     width: min(440px, 90vw);
     transform: translate(-50%, -50%);
     padding: 20px 22px 18px;
-    border-radius: 20px;
+    border-radius: var(--r-2xl);
+    corner-shape: squircle;
     background: var(--glass-fill), rgb(20 22 30 / 0.6);
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-rim), 0 24px 60px rgb(0 0 0 / 0.5);
@@ -84,7 +85,8 @@
     margin-bottom: 10px;
     padding: 8px 10px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-md);
+    corner-shape: squircle;
     background: rgb(0 0 0 / 0.28);
     color: var(--text);
     font: inherit;
@@ -94,7 +96,7 @@
   input:focus { outline: none; box-shadow: 0 0 0 2px var(--amber); }
   .error { color: #ff8a7a; margin-top: -4px; }
   .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-  button { border: 0; border-radius: 7px; padding: 8px 14px; background: var(--surface-2); cursor: pointer; box-shadow: 0 0 0 1px var(--line); }
+  button { border: 0; border-radius: var(--r-md); corner-shape: squircle; padding: 8px 14px; background: var(--surface-2); cursor: pointer; box-shadow: 0 0 0 1px var(--line); }
   button:disabled { opacity: 0.5; cursor: default; }
   button { transition: filter var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-spring), scale var(--dur-fast) var(--ease-spring), opacity var(--dur); }
   button:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--muted); }

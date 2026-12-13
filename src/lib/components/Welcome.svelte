@@ -48,14 +48,16 @@
     text-align: center;
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--r-xl);
+    corner-shape: squircle;
   }
   h2 { margin: 0 0 8px; font: 700 26px var(--font-display); letter-spacing: -0.02em; }
   .lead { margin: 0 0 22px; color: var(--muted); }
   .step { margin: 0 0 18px; line-height: 1.5; }
   .primary {
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
+    corner-shape: squircle;
     padding: 12px 26px;
     background: var(--amber);
     color: #1a1406;
@@ -76,7 +78,8 @@
     font-size: 13px;
     background: rgb(229 83 75 / 0.14);
     border: 1px solid rgb(229 83 75 / 0.4);
-    border-radius: 10px;
+    border-radius: var(--r-lg);
+    corner-shape: squircle;
     color: #ffb3a8;
     user-select: text;
   }
