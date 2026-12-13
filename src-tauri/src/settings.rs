@@ -14,6 +14,11 @@ pub fn settings_path() -> PathBuf {
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("ClipDeck").join("settings.json")
 }
 
+/// `%APPDATA%\ClipDeck\games.json`
+pub fn games_path() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("ClipDeck").join("games.json")
+}
+
 /// `%LOCALAPPDATA%\ClipDeck`
 pub fn cache_dir() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("ClipDeck")

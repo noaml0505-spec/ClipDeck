@@ -10,6 +10,7 @@ pub mod library;
 pub mod probe;
 pub mod proc;
 pub mod settings;
+pub mod tags;
 pub mod thumbs;
 pub mod updates;
 pub mod watcher;
