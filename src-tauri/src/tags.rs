@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,12 +24,35 @@ pub struct Tag {
 pub struct TagStore {
     version: u32,
     tags: BTreeMap<String, Tag>,
+    /// games.json exists but couldn't be read or backed up: `save` refuses, so the file on
+    /// disk (which may hold the user's tags) is never replaced by this store.
+    #[serde(skip)]
+    read_only: bool,
 }
 
 impl Default for TagStore {
     fn default() -> Self {
-        TagStore { version: 1, tags: BTreeMap::new() }
+        TagStore { version: 1, tags: BTreeMap::new(), read_only: false }
     }
+}
+
+/// Where an unreadable games.json is moved: `games.json.bak`, or if that is taken the first
+/// free `games.json.bak2`, `games.json.bak3`… An older bad copy is never overwritten.
+fn backup_path(path: &Path) -> PathBuf {
+    let first = path.with_extension("json.bak");
+    if !first.exists() {
+        return first;
+    }
+    (2u32..)
+        .map(|n| path.with_extension(format!("json.bak{n}")))
+        .find(|p| !p.exists())
+        .expect("a free backup name")
+}
+
+/// Moves (or, failing that, copies) `path` to a fresh backup name. Returns whether it worked.
+fn back_up(path: &Path) -> bool {
+    let to = backup_path(path);
+    std::fs::rename(path, &to).is_ok() || std::fs::copy(path, &to).is_ok()
 }
 
 fn key(path: &str) -> String {
@@ -40,23 +64,41 @@ fn file_name(path: &str) -> String {
 }
 
 impl TagStore {
-    /// Missing, corrupt or unknown-version file gives an empty store.
+    /// A missing file gives an empty store. A corrupt or unknown-version file is moved to a
+    /// backup (see `backup_path`) and an empty store is used. If the file can't be read (other
+    /// than not existing) or backed up, the store is empty and read-only, so the file is kept.
     pub fn load(path: &Path) -> TagStore {
-        std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<TagStore>(&b).ok())
-            .filter(|s| s.version == 1)
-            .unwrap_or_default()
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return TagStore::default(),
+            Err(_) => return TagStore { read_only: true, ..TagStore::default() },
+        };
+        match serde_json::from_slice::<TagStore>(&bytes) {
+            Ok(s) if s.version == 1 => s,
+            _ => TagStore { read_only: !back_up(path), ..TagStore::default() },
+        }
     }
 
-    /// Atomic: write `.tmp`, then rename over the real file.
+    /// Atomic: write `.tmp`, flush it to disk, then rename over the real file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if self.read_only {
+            return Err(std::io::Error::other("games.json couldn't be read, so it is left untouched"));
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(tmp, path)
+    }
+
+    /// Keys (lowercased paths) of tags whose file is not in `present`.
+    pub fn orphan_keys(&self, present: &[(String, u64)]) -> Vec<String> {
+        let present: std::collections::HashSet<String> = present.iter().map(|(p, _)| key(p)).collect();
+        self.tags.keys().filter(|k| !present.contains(*k)).cloned().collect()
     }
 
     pub fn get(&self, path: &str) -> Option<&Tag> {
@@ -287,6 +329,58 @@ mod tests {
         assert_eq!(TagStore::load(&dir.path().join("missing.json")), TagStore::default());
         std::fs::write(&p, r#"{"version":99,"tags":{}}"#).unwrap();
         assert_eq!(TagStore::load(&p), TagStore::default());
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("games.json");
+        let bak = dir.path().join("games.json.bak");
+        std::fs::write(&p, "{not json").unwrap();
+        let mut t = TagStore::load(&p);
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{not json");
+        // A later save writes a fresh games.json and leaves the backup alone.
+        t.set("C:\\Clips\\a.mp4", 1, g("Halo"), Source::Manual);
+        t.save(&p).unwrap();
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{not json");
+        assert_eq!(TagStore::load(&p), t);
+        // A second bad file gets its own backup; the first one is kept.
+        std::fs::write(&p, r#"{"version":99,"tags":{}}"#).unwrap();
+        TagStore::load(&p).save(&p).unwrap();
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{not json");
+        assert_eq!(std::fs::read(dir.path().join("games.json.bak2")).unwrap(), br#"{"version":99,"tags":{}}"#);
+    }
+
+    #[test]
+    fn unreadable_file_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the file should be: reading fails with something other than NotFound.
+        let p = dir.path().join("games.json");
+        std::fs::create_dir(&p).unwrap();
+        let t = TagStore::load(&p);
+        assert!(t.save(&p).is_err());
+        assert!(p.is_dir());
+    }
+
+    #[test]
+    fn save_replaces_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("games.json");
+        let mut t = TagStore::default();
+        t.set("C:\\Clips\\a.mp4", 1, g("Halo"), Source::Manual);
+        t.save(&p).unwrap();
+        t.set("C:\\Clips\\b.mp4", 2, g("Doom"), Source::Manual);
+        t.save(&p).unwrap();
+        assert_eq!(TagStore::load(&p), t);
+        assert!(!dir.path().join("games.json.tmp").exists());
+    }
+
+    #[test]
+    fn orphan_keys_lists_tags_not_present() {
+        let mut t = TagStore::default();
+        t.set("C:\\Clips\\a.mp4", 1, g("Halo"), Source::Manual);
+        t.set("C:\\Clips\\b.mp4", 1, g("Halo"), Source::Manual);
+        assert_eq!(t.orphan_keys(&[("c:\\clips\\A.mp4".to_string(), 1)]), vec!["c:\\clips\\b.mp4".to_string()]);
     }
 
     #[test]
