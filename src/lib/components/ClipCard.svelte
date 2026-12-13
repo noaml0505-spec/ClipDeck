@@ -1,6 +1,7 @@
 <script lang="ts">
   import { assetUrl, type ClipInfo } from '$lib/api';
   import { clockTime, formatTime } from '$lib/format';
+  import { gameLabel, UNTAGGED } from '$lib/games';
 
   import Icon from './Icon.svelte';
   import Slice from './Slice.svelte';
@@ -16,6 +17,7 @@
   // Replays the pop animation on every click.
   let pops = $state(0);
   let loaded = $state(false);
+  let game = $derived(gameLabel(clip));
 </script>
 
 <div class="card">
@@ -38,6 +40,7 @@
     <span class="hover-play" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
     </span>
+    {#if game !== UNTAGGED}<span class="game" class:none={clip.game === null}>{game}</span>{/if}
     <span class="duration"><Slice text={formatTime(clip.duration)} /></span>
   </div>
   <div class="meta">
@@ -169,7 +172,24 @@
     pointer-events: none;
   }
   .card:hover .thumb::after { opacity: 1; }
-  .duration, .star, .hover-play { z-index: 1; }
+  .duration, .star, .hover-play, .game { z-index: 1; }
+  /* Game pill, bottom-left; leaves room for the duration on the right. */
+  .game {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    max-width: calc(100% - 80px);
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgb(10 12 16 / 0.78);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+  }
+  .game.none { color: var(--muted); }
+  .card:hover .game { background: rgb(10 12 16 / 0.92); }
   .pop { animation: pop 360ms cubic-bezier(0.34, 1.7, 0.64, 1); }
   @keyframes pop { 0% { transform: scale(0.6) rotate(-20deg); } 60% { transform: scale(1.3) rotate(8deg); } 100% { transform: none; } }
   .duration {

@@ -1,13 +1,16 @@
 <script lang="ts">
   import type { ClipInfo } from '$lib/api';
   import { dayLabel } from '$lib/format';
+  import { groupByGame } from '$lib/games';
   import { flip } from 'svelte/animate';
   import { fade, flipDuration, pop, shrink } from '$lib/motion';
   import ClipCard from './ClipCard.svelte';
   import Slice from './Slice.svelte';
 
-  let { clips, favorites, onopen, oncontext, onfavorite }: {
+  let { clips, groupBy = 'day', favorites, onopen, oncontext, onfavorite }: {
+    /** Newest first; in Game grouping already in `groupByGame` order. */
     clips: ClipInfo[];
+    groupBy?: 'day' | 'game';
     favorites: Set<string>;
     onopen: (index: number) => void;
     oncontext: (clip: ClipInfo, e: MouseEvent) => void;
@@ -18,9 +21,15 @@
   const FLIP_MAX_CLIPS = 300;
   let animateFlip = $derived(clips.length <= FLIP_MAX_CLIPS);
 
-  // Clips arrive newest first; group consecutive clips by day, remembering each clip's index.
+  // Clips arrive newest first; group consecutive clips by day (or by game), remembering each
+  // clip's index.
   let groups = $derived.by(() => {
     const out: { label: string; items: { clip: ClipInfo; index: number }[] }[] = [];
+    if (groupBy === 'game') {
+      const index = new Map(clips.map((c, i) => [c, i]));
+      for (const g of groupByGame(clips)) out.push({ label: g.label, items: g.items.map((clip) => ({ clip, index: index.get(clip)! })) });
+      return out;
+    }
     clips.forEach((clip, index) => {
       const label = dayLabel(clip.modifiedMs);
       if (out.at(-1)?.label !== label) out.push({ label, items: [] });

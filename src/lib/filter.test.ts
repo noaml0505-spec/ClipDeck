@@ -3,8 +3,8 @@ import type { ClipInfo } from './api';
 import { filterClips } from './filter';
 import { nameError } from './names';
 
-const clip = (name: string): ClipInfo => ({
-  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game: null, gameSource: 'none',
+const clip = (name: string, game: string | null = null, gameSource: ClipInfo['gameSource'] = game ? 'detected' : 'none'): ClipInfo => ({
+  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game, gameSource,
 });
 const clips = [clip('Replay 2026-12-09'), clip('קליפ מטורף'), clip('UltraKill'), clip('replay old')];
 
@@ -22,6 +22,16 @@ describe('filterClips', () => {
     const favs = new Set(['c:\\c\\ultrakill.mp4']);
     expect(filterClips(clips, '', true, favs).map((c) => c.name)).toEqual(['UltraKill']);
     expect(filterClips(clips, 'replay', true, favs)).toEqual([]);
+  });
+  const tagged = [clip('a', 'Fortnite'), clip('b', 'fortnite', 'folder'), clip('c', 'Apex'), clip('d', null, 'manual'), clip('e')];
+  it('filter_by_game_label', () => {
+    expect(filterClips(tagged, '', false, new Set(), 'FORT NITE').map((c) => c.name)).toEqual(['a', 'b']);
+    expect(filterClips(tagged, '', false, new Set(), 'Not a game').map((c) => c.name)).toEqual(['d']);
+    expect(filterClips(tagged, 'c', false, new Set(), 'Fortnite')).toEqual([]);
+    expect(filterClips(tagged, '', false, new Set(), null)).toEqual(tagged);
+  });
+  it('filter_untagged', () => {
+    expect(filterClips(tagged, '', false, new Set(), 'Untagged').map((c) => c.name)).toEqual(['e']);
   });
 });
 

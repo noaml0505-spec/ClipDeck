@@ -1,0 +1,46 @@
+import type { ClipInfo } from './api';
+
+export const NOT_A_GAME = 'Not a game';
+export const UNTAGGED = 'Untagged';
+
+/** Same rule as the Rust side: case- and whitespace-insensitive. */
+export const normalizeGame = (name: string) => name.replace(/\s+/g, '').toLowerCase();
+
+/** What a clip is filed under: its game, `Not a game` (tagged as such) or `Untagged`. */
+export function gameLabel(c: ClipInfo): string {
+  if (c.game !== null) return c.game;
+  return c.gameSource === 'none' ? UNTAGGED : NOT_A_GAME;
+}
+
+/**
+ * Clips split by game: games with the most clips first (ties by name), then Not a game, then
+ * Untagged; empty groups are left out. Spellings that normalize alike share one group, labelled
+ * with the first one seen. Items keep the input order (newest first).
+ */
+export function groupByGame(clips: ClipInfo[]): { label: string; items: ClipInfo[] }[] {
+  const byKey = new Map<string, { label: string; items: ClipInfo[] }>();
+  let notAGame: { label: string; items: ClipInfo[] } | undefined;
+  let untagged: { label: string; items: ClipInfo[] } | undefined;
+  for (const c of clips) {
+    if (c.game === null) {
+      if (c.gameSource === 'none') (untagged ??= { label: UNTAGGED, items: [] }).items.push(c);
+      else (notAGame ??= { label: NOT_A_GAME, items: [] }).items.push(c);
+      continue;
+    }
+    const key = normalizeGame(c.game);
+    let group = byKey.get(key);
+    if (!group) byKey.set(key, (group = { label: c.game, items: [] }));
+    group.items.push(c);
+  }
+  const games = [...byKey.values()].sort(
+    (a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
+  );
+  if (notAGame) games.push(notAGame);
+  if (untagged) games.push(untagged);
+  return games;
+}
+
+/** Chip list for the library: same order and merging as `groupByGame`. */
+export function gameCounts(clips: ClipInfo[]): { label: string; count: number }[] {
+  return groupByGame(clips).map((g) => ({ label: g.label, count: g.items.length }));
+}

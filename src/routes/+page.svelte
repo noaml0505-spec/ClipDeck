@@ -6,12 +6,14 @@
     type ClipInfo, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
+  import { gameCounts, groupByGame, normalizeGame } from '$lib/games';
   import { isScanning, LibraryView } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
   import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import GameChips from '$lib/components/GameChips.svelte';
   import Library from '$lib/components/Library.svelte';
   import Slice from '$lib/components/Slice.svelte';
   import PlayerOverlay from '$lib/components/PlayerOverlay.svelte';
@@ -23,6 +25,13 @@
   let loaded = $state(false);
   let query = $state('');
   let favoritesOnly = $state(false);
+  let gameFilter = $state<string | null>(null);
+  const GROUP_KEY = 'clipdeck.groupBy';
+  let groupBy = $state<'day' | 'game'>(localStorage.getItem(GROUP_KEY) === 'game' ? 'game' : 'day');
+  function setGroupBy(g: 'day' | 'game') {
+    groupBy = g;
+    localStorage.setItem(GROUP_KEY, g);
+  }
   let openPath = $state<string | null>(null);
   let showSettings = $state(false);
   let menu = $state<{ clip: ClipInfo; x: number; y: number } | null>(null);
@@ -55,9 +64,15 @@
   let pendingPath: string | null = null;
 
   let favorites = $derived(new Set(settings.favorites.map((f) => f.toLowerCase())));
-  let visible = $derived(filterClips(clips, query, favoritesOnly, favorites));
+  // Chip counts cover the whole library and are worked out once per library change.
+  let games = $derived(gameCounts(clips));
+  // The chosen chip, as currently spelled; null once its last clip is gone or retagged.
+  let activeGame = $derived(gameFilter === null ? null : (games.find((g) => normalizeGame(g.label) === normalizeGame(gameFilter!))?.label ?? null));
+  let visible = $derived(filterClips(clips, query, favoritesOnly, favorites, activeGame));
+  // In Game grouping the grid (and the player) walk clips game by game.
+  let ordered = $derived(groupBy === 'game' ? groupByGame(visible).flatMap((g) => g.items) : visible);
   // The player browses the filtered list, unless the open clip just fell out of it.
-  let playList = $derived(openPath && !visible.some((c) => c.path === openPath) ? clips : visible);
+  let playList = $derived(openPath && !visible.some((c) => c.path === openPath) ? clips : ordered);
   let openIndex = $derived(openPath ? playList.findIndex((c) => c.path === openPath) : -1);
   const isFav = (c: ClipInfo) => favorites.has(c.path.toLowerCase());
 
@@ -196,6 +211,11 @@
         Favorites
       </button>
     </div>
+    <div class="seg" class:right={groupBy === 'game'} role="radiogroup" aria-label="Group by">
+      <span class="seg-thumb"></span>
+      <button role="radio" aria-checked={groupBy === 'day'} class:active={groupBy === 'day'} title="Group by day" onclick={() => setGroupBy('day')}>Day</button>
+      <button role="radio" aria-checked={groupBy === 'game'} class:active={groupBy === 'game'} title="Group by game" onclick={() => setGroupBy('game')}>Game</button>
+    </div>
     {#if loaded}
       {#key `${visible.length}/${clips.length}`}
         <span class="count" in:rise={{ y: 6 }}><Slice text={visible.length === clips.length ? `${clips.length} clips` : `${visible.length} of ${clips.length}`} /></span>
@@ -221,6 +241,11 @@
     </div>
   {/if}
   {#if problem && settings.folders.length > 0}<div class="problem" role="alert" transition:reveal>{problem}</div>{/if}
+  {#if loaded && settings.folders.length > 0 && clips.length > 0}
+    <div class="games" transition:reveal>
+      <GameChips {games} total={clips.length} active={activeGame} onselect={(g) => (gameFilter = g)} />
+    </div>
+  {/if}
 
   <main>
     {#if !loaded}
@@ -234,12 +259,17 @@
     {:else if clips.length === 0}
       <p class="empty" in:fade>No clips in these folders yet. Saved replays show up here automatically.</p>
     {:else if visible.length === 0}
-      <p class="empty" in:fade>{favoritesOnly && !query ? 'No favorites yet. Star a clip to find it here.' : `No clips match "${query}".`}</p>
+      <p class="empty" in:fade>{
+        query ? `No clips match "${query}"${activeGame ? ` in ${activeGame}` : ''}.`
+        : activeGame ? `No favorites in ${activeGame} yet.`
+        : 'No favorites yet. Star a clip to find it here.'
+      }</p>
     {:else}
       <Library
-        clips={visible}
+        clips={ordered}
+        {groupBy}
         {favorites}
-        onopen={(i) => (openPath = visible[i].path)}
+        onopen={(i) => (openPath = ordered[i].path)}
         oncontext={(clip, e) => (menu = { clip, x: e.clientX, y: e.clientY })}
         onfavorite={toggleFavorite}
       />
@@ -421,6 +451,8 @@
   .later:hover { color: var(--text); background: var(--surface-2); }
   .primary.small { margin-top: 0; padding: 6px 14px; }
   .problem { padding: 10px 28px; background: rgb(229 83 75 / 0.14); border-bottom: 1px solid rgb(229 83 75 / 0.4); color: #ffb3a8; user-select: text; }
+  /* z-index keeps the More ▾ dropdown above the scrolling grid. */
+  .games { position: relative; z-index: 2; padding: 12px 28px 0; }
   main { flex: 1; overflow-y: auto; padding: 24px 28px 40px; }
   .empty { color: var(--muted); margin-top: 18vh; text-align: center; }
   .primary { margin-top: 8px; border: 0; border-radius: 8px; padding: 9px 16px; background: var(--amber); color: #1a1406; font-weight: 600; cursor: pointer; }
