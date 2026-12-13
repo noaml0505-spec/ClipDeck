@@ -9,12 +9,14 @@
   import Icon from './Icon.svelte';
   import Slice from './Slice.svelte';
   import Switch from './Switch.svelte';
-  import { DUR, fade, pop, reveal, rise } from '$lib/motion';
+  import { DUR, fade, pop, reveal, rise, zoom } from '$lib/motion';
 
-  let { clips, index, favorite, onclose, onnavigate, onfavorite, oncopy, onrename, ondelete, onedited }: {
+  let { clips, index, favorite, from = null, onclose, onnavigate, onfavorite, oncopy, onrename, ondelete, onedited }: {
     clips: ClipInfo[];
     index: number;
     favorite: boolean;
+    /** The card thumbnail it was opened from (zooms out of it), or null. */
+    from?: DOMRect | null;
     onclose: () => void;
     onnavigate: (index: number) => void;
     onfavorite: () => void;
@@ -206,7 +208,7 @@
 
 <div class="backdrop" onclick={() => progress === null && onclose()} role="presentation" transition:fade={{ duration: DUR.slow }}></div>
 
-<div class="panel" role="dialog" aria-label={clip.name} transition:pop={{ duration: DUR.slow, from: 0.94, y: 18 }}>
+<div class="panel" role="dialog" aria-label={clip.name} in:zoom={{ from }} out:pop={{ duration: DUR.slow, from: 0.94, y: 18 }}>
   <header>
     {#key clip.path}<button class="title" onclick={onrename} title="Rename" in:rise={{ y: 6 }}><span class="tname">{clip.name}</span><span class="pencil"><Icon name="pencil" size={14} /></span></button>{/key}
     <div class="tools">

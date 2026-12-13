@@ -1,5 +1,6 @@
 <script lang="ts">
   import { assetUrl, type ClipInfo } from '$lib/api';
+  import { result } from '$lib/feedback';
   import { clockTime, formatTime } from '$lib/format';
   import { gameLabel, UNTAGGED } from '$lib/games';
 
@@ -9,42 +10,56 @@
   let { clip, favorite, selected = false, onopen, oncontext, onfavorite }: {
     clip: ClipInfo;
     favorite: boolean;
-    /** Part of the multi-selection: drawn with an amber ring. */
+    /** Part of the multi-selection: a ring draws in around it and a check pops in the corner. */
     selected?: boolean;
-    /** Gets the click, so Ctrl/Shift+click can select instead of opening. */
-    onopen: (e: MouseEvent) => void;
+    /** Gets the click, so Ctrl/Shift+click can select instead of opening. `from` measures the
+     *  thumbnail (once, only when asked), so the player can zoom out of it. */
+    onopen: (e: MouseEvent, from: () => DOMRect) => void;
     oncontext: (e: MouseEvent) => void;
-    onfavorite: () => void;
+    /** Resolves true once the favorite was really saved. */
+    onfavorite: () => Promise<boolean>;
   } = $props();
 
-  // Replays the pop animation on every click.
-  let pops = $state(0);
   let loaded = $state(false);
   let game = $derived(gameLabel(clip));
+  let thumb: HTMLDivElement;
+
+  // Bumped only when a favorite was really added, so the burst never plays on a failure.
+  let burst = $state(0);
+  async function star() {
+    const adding = !favorite;
+    if ((await onfavorite()) && adding) burst++;
+  }
 </script>
 
 <div class="card" class:selected>
-<button class="open" onclick={onopen} onmousedown={(e) => e.shiftKey && e.preventDefault()} oncontextmenu={(e) => { e.preventDefault(); oncontext(e); }} title={clip.name}>
-  <div class="thumb">
-    {#if clip.thumb}
-      <img src={assetUrl(clip.thumb)} alt="" loading="lazy" decoding="async" draggable="false" class:loaded onload={() => (loaded = true)} />
-    {:else if !clip.hasVideo}
-      <div class="audio-only">
-        <svg viewBox="0 0 48 24" width="56" height="28" aria-hidden="true">
-          {#each [6, 14, 20, 10, 17, 8, 22, 12, 16, 6] as h, i}
-            <rect x={i * 5 + 0.5} y={12 - h / 2} width="2.5" height={h} rx="1.2" fill="currentColor" />
-          {/each}
-        </svg>
-        <span>Audio only</span>
-      </div>
-    {:else}
-      <div class="placeholder"></div>
-    {/if}
-    <span class="hover-play" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
+<button class="open" data-no-ripple onclick={(e) => onopen(e, () => thumb.getBoundingClientRect())} onmousedown={(e) => e.shiftKey && e.preventDefault()} oncontextmenu={(e) => { e.preventDefault(); oncontext(e); }} title={clip.name}>
+  <div class="frame">
+    <div class="thumb" bind:this={thumb}>
+      {#if clip.thumb}
+        <img src={assetUrl(clip.thumb)} alt="" loading="lazy" decoding="async" draggable="false" class:loaded onload={() => (loaded = true)} />
+      {:else if !clip.hasVideo}
+        <div class="audio-only">
+          <svg viewBox="0 0 48 24" width="56" height="28" aria-hidden="true">
+            {#each [6, 14, 20, 10, 17, 8, 22, 12, 16, 6] as h, i}
+              <rect x={i * 5 + 0.5} y={12 - h / 2} width="2.5" height={h} rx="1.2" fill="currentColor" />
+            {/each}
+          </svg>
+          <span>Audio only</span>
+        </div>
+      {:else}
+        <div class="placeholder"></div>
+      {/if}
+      <span class="hover-play" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
+      </span>
+      {#if game !== UNTAGGED}<span class="game" class:none={clip.game === null}>{game}</span>{/if}
+      <span class="duration"><Slice text={formatTime(clip.duration)} /></span>
+    </div>
+    <span class="sel-ring" aria-hidden="true"></span>
+    <span class="sel-check" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="m5 12.5 4.5 4.5L19 7.5" /></svg>
     </span>
-    {#if game !== UNTAGGED}<span class="game" class:none={clip.game === null}>{game}</span>{/if}
-    <span class="duration"><Slice text={formatTime(clip.duration)} /></span>
   </div>
   <div class="meta">
     <span class="name">{clip.name}</span>
@@ -54,26 +69,39 @@
 <button
   class="star"
   class:on={favorite}
+  data-no-ripple
   aria-pressed={favorite}
   aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
   title={favorite ? 'Remove from favorites' : 'Add to favorites'}
-  onclick={() => { pops++; onfavorite(); }}
+  use:result={{ kind: 'burst', key: burst || null }}
+  onclick={star}
 >
-  {#key pops}<span class="icon" class:pop={pops > 0}><Icon name={favorite ? 'star-filled' : 'star'} size={15} /></span>{/key}
+  <span class="icon"><Icon name={favorite ? 'star-filled' : 'star'} size={15} /></span>
+  {#if burst}{#key burst}<span class="sparks" aria-hidden="true">{#each Array(8) as _, i}<i style:--a="{i * 45}deg"></i>{/each}</span>{/key}{/if}
 </button>
 </div>
 
 <style>
-  .card { position: relative; }
+  /* Hover: the card lifts 3px, its shadow deepens and the picture zooms in a little. CSS only, so
+     thousands of cards cost nothing until one is hovered. */
+  .card { position: relative; transition: translate 300ms var(--ease-out); }
+  .card:hover { translate: 0 -3px; }
   .open {
+    position: relative;
     display: block;
     width: 100%;
     padding: 0;
     border: 0;
+    border-radius: var(--radius-thumb);
+    corner-shape: squircle;
     background: none;
     text-align: left;
     cursor: pointer;
   }
+  /* The card's own lift and shadow are the effect, not the base button's; press dips to 0.97. */
+  .open:hover:not(:disabled) { translate: none; }
+  .open:active:not(:disabled) { translate: none; scale: 0.97; box-shadow: none; }
+  .frame { position: relative; }
   .thumb {
     position: relative;
     aspect-ratio: 16 / 9;
@@ -81,12 +109,11 @@
     corner-shape: squircle;
     overflow: hidden;
     background: var(--glass-fill);
-    box-shadow: var(--glass-rim), 0 8px 24px rgb(0 0 0 / 0.3);
-    transition: box-shadow 120ms ease;
+    box-shadow: var(--glass-rim), var(--elev-1);
+    transition: box-shadow 300ms var(--ease-out);
   }
-  .card:hover .thumb { box-shadow: 0 0 0 2px var(--amber); }
-  /* Selected: a steady, thicker ring with a soft glow, so it reads apart from the hover ring. */
-  .card.selected .thumb { box-shadow: 0 0 0 3px var(--amber), 0 0 22px rgb(245 180 60 / 0.35); }
+  .card:hover .thumb { box-shadow: var(--glass-rim), 0 14px 30px rgb(0 0 0 / 0.45); }
+  .open:active .thumb { box-shadow: var(--glass-rim), var(--press-shadow); }
   img {
     width: 100%;
     height: 100%;
@@ -94,19 +121,16 @@
     display: block;
     opacity: 0;
     transform: scale(1.02);
-    transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+    transition: opacity var(--dur-slow) var(--ease-out), transform 420ms var(--ease-out);
   }
   img.loaded { opacity: 1; transform: none; }
-  .card:hover img.loaded { transform: scale(1.045); }
-  .open:active:not(:disabled) { scale: 0.985; }
+  .card:hover img.loaded { transform: scale(1.03); }
   .name { transition: color var(--dur) var(--ease-out); }
   .card:hover .name { color: #fff; }
   .duration { transition: background-color var(--dur) var(--ease-out); }
   .card:hover .duration { background: rgb(10 12 16 / 0.92); }
   .audio-only svg rect { transform-origin: center; transform-box: fill-box; transition: transform var(--dur-slow) var(--ease-spring); }
   .card:hover .audio-only svg rect { transform: scaleY(1.25); }
-  .thumb { transition: box-shadow var(--dur) var(--ease-out), translate var(--dur) var(--ease-out); }
-  .card:hover .thumb, .card:hover .star { translate: 0 -2px; }
   .audio-only {
     position: absolute;
     inset: 0;
@@ -124,29 +148,111 @@
     animation: shimmer 1.4s linear infinite;
   }
   @keyframes shimmer { to { background-position: -150% 0; } }
-  /* Hidden above the thumbnail; drops in (with a small bounce) when the card is hovered. */
+
+  /* Selection: a ring draws in around the thumbnail (a sweep revealing it, starting top-left) and
+     a check pops into the corner. Only cards whose state changed transition; Library turns the
+     transitions off (.sel-instant) when one change selects more than 300 cards at once. The ring
+     sits 4px outside the thumbnail, so its radius is the thumbnail's + 4px (concentric). */
+  .sel-ring {
+    position: absolute;
+    inset: -12px;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    --sweep: 0deg;
+    mask: conic-gradient(from -60deg, #000 var(--sweep), transparent 0);
+    transition: opacity 160ms var(--ease-out), --sweep 420ms var(--ease-out);
+  }
+  .sel-ring::before {
+    content: '';
+    position: absolute;
+    inset: 8px;
+    border: 3px solid var(--amber);
+    border-radius: calc(var(--r-xl) - 4px);
+    corner-shape: squircle;
+    box-shadow: 0 0 8px rgb(245 180 60 / 0.5);
+  }
+  .card.selected .sel-ring { opacity: 1; --sweep: 360deg; }
+  .sel-check {
+    position: absolute;
+    top: -8px;
+    left: -8px;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--amber);
+    color: #1a1406;
+    box-shadow: var(--elev-2);
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(0.3);
+    transition: opacity 160ms var(--ease-out), transform 300ms var(--ease-spring);
+  }
+  .sel-check path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 340ms var(--ease-out) 60ms; }
+  .card.selected .sel-check { opacity: 1; transform: none; }
+  .card.selected .sel-check path { stroke-dashoffset: 0; }
+  :global(.sel-instant) .sel-ring,
+  :global(.sel-instant) .sel-check,
+  :global(.sel-instant) .sel-check path { transition: none; }
+
+  /* Star, top-right: hidden above the thumbnail, drops in when the card is hovered; twirls on
+     hover; fills and throws sparks once the favorite has really been saved. */
   .star {
     position: absolute;
-    left: 8px;
-    top: 8px;
+    right: 6px;
+    top: 6px;
+    z-index: 3;
     display: grid;
-    padding: 5px;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border: 0;
-    border-radius: var(--r-md);
-    corner-shape: squircle;
-    color: var(--text);
-    background: rgb(10 12 16 / 0.72);
+    border-radius: 50%;
+    color: #fff;
+    background: rgb(10 12 16 / 0.55);
+    backdrop-filter: blur(10px);
     cursor: pointer;
     opacity: 0;
     transform: translateY(-16px) scale(0.85);
-    transition: opacity 140ms ease, transform 320ms cubic-bezier(0.34, 1.7, 0.64, 1), color 160ms ease, background-color 160ms ease;
+    transition:
+      opacity 140ms ease,
+      transform 320ms cubic-bezier(0.34, 1.7, 0.64, 1),
+      scale var(--dur-fast) var(--ease-spring),
+      translate var(--dur) var(--ease-spring),
+      box-shadow var(--dur) var(--ease-out),
+      color 160ms ease,
+      background-color 160ms ease;
   }
   .card:hover .star, .star:focus-visible, .star.on { opacity: 1; transform: none; }
-  .star:hover { color: var(--amber); background: rgb(10 12 16 / 0.9); }
+  .star:hover { color: var(--amber); background: rgb(10 12 16 / 0.8); }
+  .star:active:not(:disabled) { scale: 0.88; box-shadow: var(--press-shadow); }
   .star.on { color: var(--amber); }
-  .star:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
   .icon { display: grid; }
-  .star:hover .icon:not(.pop) { animation: mv-twirl 560ms var(--ease-spring); }
+  .star:hover .icon { animation: mv-twirl 560ms var(--ease-spring); }
+  .star:global(.result-burst) .icon { animation: star-pop 380ms var(--ease-spring); }
+  .star:global(.result-burst.result-fade) .icon { animation: none; filter: drop-shadow(0 0 4px rgb(245 180 60 / 0.8)); }
+  @keyframes star-pop { from { transform: scale(0.6); } 60% { transform: scale(1.25); } to { transform: scale(1); } }
+  .sparks { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+  .sparks i {
+    position: absolute;
+    left: -2.5px;
+    top: -2.5px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--amber);
+    opacity: 0;
+    animation: spark 520ms var(--ease-out);
+  }
+  @keyframes spark {
+    from { opacity: 1; transform: rotate(var(--a)) translateX(0) scale(1); }
+    to { opacity: 0; transform: rotate(var(--a)) translateX(18px) scale(0.3); }
+  }
+
   /* A play button that grows out of the middle of the thumbnail on hover. */
   .hover-play {
     position: absolute;
@@ -179,7 +285,7 @@
     pointer-events: none;
   }
   .card:hover .thumb::after { opacity: 1; }
-  .duration, .star, .hover-play, .game { z-index: 1; }
+  .duration, .hover-play, .game { z-index: 1; }
   /* Game pill, bottom-left; leaves room for the duration on the right. */
   .game {
     position: absolute;
@@ -197,8 +303,6 @@
   }
   .game.none { color: var(--muted); }
   .card:hover .game { background: rgb(10 12 16 / 0.92); }
-  .pop { animation: pop 360ms cubic-bezier(0.34, 1.7, 0.64, 1); }
-  @keyframes pop { 0% { transform: scale(0.6) rotate(-20deg); } 60% { transform: scale(1.3) rotate(8deg); } 100% { transform: none; } }
   .duration {
     position: absolute;
     right: 8px;

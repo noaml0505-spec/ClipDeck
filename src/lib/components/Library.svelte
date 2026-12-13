@@ -5,6 +5,7 @@
   import { flip } from 'svelte/animate';
   import { untrack } from 'svelte';
   import { DUR, fade, flipDuration, pop, shrink } from '$lib/motion';
+  import { changedPaths } from '$lib/selection';
   import ClipCard from './ClipCard.svelte';
   import Slice from './Slice.svelte';
 
@@ -15,9 +16,10 @@
     favorites: Set<string>;
     /** Paths of the multi-selected clips. */
     selected: Set<string>;
-    onopen: (index: number, e: MouseEvent) => void;
+    onopen: (index: number, e: MouseEvent, from: () => DOMRect) => void;
     oncontext: (clip: ClipInfo, e: MouseEvent) => void;
-    onfavorite: (clip: ClipInfo) => void;
+    /** Resolves true once the favorite was really saved. */
+    onfavorite: (clip: ClipInfo) => Promise<boolean>;
   } = $props();
 
   // Reordering thousands of cards with flip stalls the grid, so big libraries render without it.
@@ -74,6 +76,23 @@
   // During a restack the cards fly instead of popping in.
   const introMs = (ms: number) => (restacking ? 0 : ms);
 
+  // Selection rings animate only on the cards whose state changed (CSS does that by itself); one
+  // change that flips more than 300 cards (Shift+click over a big range, clearing a big selection)
+  // appears at once instead of animating every ring.
+  const SELECT_ANIM_MAX = 300;
+  let selInstant = $state(false);
+  let shownSelected = untrack(() => selected);
+  $effect.pre(() => {
+    const next = selected;
+    if (next === shownSelected) return;
+    const many = changedPaths(shownSelected, next).length > SELECT_ANIM_MAX;
+    shownSelected = next;
+    if (!many) return;
+    selInstant = true;
+    // Back on after the instant change has been painted.
+    requestAnimationFrame(() => requestAnimationFrame(() => (selInstant = false)));
+  });
+
   // Clips arrive newest first; group consecutive clips by day (or by game), remembering each
   // clip's index.
   let groups = $derived.by(() => {
@@ -97,14 +116,14 @@
     {clip}
     favorite={favorites.has(clip.path.toLowerCase())}
     selected={selected.has(clip.path)}
-    onopen={(e) => onopen(index, e)}
+    onopen={(e, from) => onopen(index, e, from)}
     oncontext={(e) => oncontext(clip, e)}
     onfavorite={() => onfavorite(clip)}
   />
 {/snippet}
 
 {#each groups as group (group.key)}
-  <section in:fade|global={{ duration: introMs(DUR.base) }}>
+  <section class:sel-instant={selInstant} in:fade|global={{ duration: introMs(DUR.base) }}>
     <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">
       <!-- Two variants: an animate: directive measures every card on each update, even at 0 ms. -->
@@ -130,12 +149,13 @@
     /* Skip painting off-screen day groups. */
     content-visibility: auto;
     contain-intrinsic-size: auto 420px;
-    /* Paint containment clips at the padding box: leave room for the card's hover lift and
-       2px ring at the group edges, and cancel it out with a negative margin. */
-    padding: 4px;
-    margin: -4px;
+    /* Paint containment clips at the padding box: leave room at the group edges for the card's
+       3px hover lift plus its focus ring (4px), selection ring and glow (12px) and corner check
+       (8px), and cancel it out with a negative margin. */
+    padding: 16px;
+    margin: -16px;
   }
-  section + section { margin-top: 32px; } /* 36px gap minus the 4px+4px compensation */
+  section + section { margin-top: 4px; } /* 36px gap minus the 16px+16px compensation */
   h2 {
     margin: 0 0 14px;
     font: 600 20px/1.2 var(--font-display);

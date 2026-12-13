@@ -21,6 +21,25 @@ export function pop(_node: Element, { duration = DUR.base, delay = 0, base = '',
   };
 }
 
+/**
+ * Grow out of `from` (a rect on screen, e.g. the clicked card's thumbnail) into place: FLIP with
+ * the one rect measured on the click and this element's own rect, then transform/opacity only.
+ * Without a rect it is the usual pop.
+ */
+export function zoom(node: Element, { from = null, duration = 440 }: { from?: DOMRect | null; duration?: number } = {}): TransitionConfig {
+  if (!from || reduced()) return pop(node, { duration: DUR.slow, from: 0.94, y: 18 });
+  const to = node.getBoundingClientRect();
+  if (!to.width || !to.height) return pop(node, { duration: DUR.slow, from: 0.94, y: 18 });
+  const dx = from.left - to.left, dy = from.top - to.top;
+  const sx = from.width / to.width, sy = from.height / to.height;
+  return {
+    duration,
+    easing: cubicOut,
+    css: (t, u) =>
+      `transform-origin: 0 0; opacity: ${Math.min(1, t * 3)}; transform: translate(${u * dx}px, ${u * dy}px) scale(${sx + (1 - sx) * t}, ${sy + (1 - sy) * t});`,
+  };
+}
+
 /** Plain fade, for backdrops. */
 export function fade(_node: Element, { duration = DUR.base, delay = 0 }: Opts = {}): TransitionConfig {
   return { duration: reduced() ? 0 : duration, delay, easing: cubicOut, css: (t) => `opacity: ${t};` };

@@ -172,6 +172,12 @@ button { font: inherit; color: inherit; }
 @keyframes mv-cal-flip { 45% { transform: scaleY(0.15); } 100% { transform: scaleY(1); } }
 @keyframes mv-tilt { 30% { transform: rotate(-14deg); } 60% { transform: rotate(8deg); } 85% { transform: rotate(-3deg); } }
 
+/* The clip card's selection ring draws in by sweeping this angle (ClipCard.svelte); registered so
+   it can transition. Under reduced motion it jumps and the ring only fades. */
+@property --sweep { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+/* A checkmark drawn along its path (`pathLength="1"`, `stroke-dasharray: 1`). */
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
 /* Press and result moves (see lib/feedback.ts for when results play). */
 @keyframes red-flash { 0% { background: rgb(229 83 75 / 0.55); } 100% { background: rgb(229 83 75 / 0.12); } }
 @keyframes fill { to { transform: scaleX(1); } }

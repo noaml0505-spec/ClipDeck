@@ -37,6 +37,8 @@
     localStorage.setItem(GROUP_KEY, g);
   }
   let openPath = $state<string | null>(null);
+  // Where the player zooms out of: the clicked card's thumbnail, measured once on the click.
+  let openFrom = $state.raw<DOMRect | null>(null);
   let showSettings = $state(false);
   // The clips a right-click acts on: the clicked one, or the whole selection it belongs to.
   let menu = $state<{ clips: ClipInfo[]; x: number; y: number } | null>(null);
@@ -204,11 +206,14 @@
     };
   });
 
-  async function toggleFavorite(c: ClipInfo) {
+  /** True once the change was saved (the card's star bursts only then). */
+  async function toggleFavorite(c: ClipInfo): Promise<boolean> {
     try {
       settings = await setFavorite(c.path, !isFav(c));
+      return true;
     } catch (e) {
       showToast(`Couldn't update favorites: ${e}`);
+      return false;
     }
   }
 
@@ -295,7 +300,7 @@
 
   // Ctrl+click toggles a card, Shift+click selects from the last Ctrl/Shift-clicked card, a plain
   // click opens the player (and drops the selection).
-  function clickCard(index: number, e: MouseEvent) {
+  function clickCard(index: number, e: MouseEvent, from: () => DOMRect) {
     const path = ordered[index].path;
     if (e.ctrlKey || e.metaKey) {
       selected = toggle(selected, path);
@@ -305,6 +310,7 @@
       selected = range(ordered.map((c) => c.path), anchor, path);
     } else {
       clearSelection();
+      openFrom = from();
       openPath = path;
     }
   }
@@ -334,7 +340,7 @@
           run: () => tagGame(cs, g.label),
         })),
         { label: NOT_A_GAME, checked: shared !== null && shared.game === null, run: () => tagGame(cs, null) },
-        { label: '+ New game…', run: () => (dialog = { kind: 'game', clips: cs }) },
+        { label: 'New game…', icon: 'plus', run: () => (dialog = { kind: 'game', clips: cs }) },
         { label: 'Clear', run: () => tagGame(cs, null, true) },
       ],
     };
@@ -350,7 +356,7 @@
     }
     const c = cs[0];
     return [
-      { label: 'Open', run: () => (openPath = c.path) },
+      { label: 'Open', run: () => { openFrom = null; openPath = c.path; } },
       { label: 'Rename…', run: () => (dialog = { kind: 'rename', clip: c }) },
       gameMenu(cs),
       { label: isFav(c) ? 'Remove from favorites' : 'Add to favorites', run: () => toggleFavorite(c) },
@@ -463,7 +469,8 @@
     clips={playList}
     index={openIndex}
     favorite={openIndex >= 0 && isFav(playList[openIndex])}
-    onclose={() => (openPath = null)}
+    from={openFrom}
+    onclose={() => { openPath = null; openFrom = null; }}
     onnavigate={(i) => (openPath = playList[i].path)}
     onfavorite={() => toggleFavorite(playList[openIndex])}
     oncopy={() => copy(playList[openIndex])}

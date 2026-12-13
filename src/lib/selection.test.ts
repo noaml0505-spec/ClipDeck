@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { range, toggle } from './selection';
+import { changedPaths, range, toggle } from './selection';
 
 describe('selection', () => {
   it('toggle_adds_and_removes', () => {
@@ -23,5 +23,14 @@ describe('selection', () => {
 
   it('range_falls_back_to_the_target_when_the_anchor_is_gone', () => {
     expect([...range(['a', 'b', 'c'], 'zz', 'b')]).toEqual(['b']);
+  });
+
+  it('changed_paths_lists_only_the_paths_whose_state_flipped', () => {
+    const prev = new Set(['a', 'b', 'c']);
+    const next = new Set(['b', 'c', 'd']);
+    expect(changedPaths(prev, next).sort()).toEqual(['a', 'd']);
+    expect(changedPaths(prev, new Set(prev))).toEqual([]);
+    expect(changedPaths(new Set(), next).sort()).toEqual(['b', 'c', 'd']);
+    expect(changedPaths(prev, new Set()).sort()).toEqual(['a', 'b', 'c']);
   });
 });
