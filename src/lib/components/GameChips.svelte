@@ -96,7 +96,7 @@
     const prev = hlAt;
     hlAt = { key, spot: b };
     if (!prev || prev.key === key) return; // a resize or a new chip list just moves it
-    if (reduced()) { hl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 }); return; }
+    if (reduced()) { hl.animate([{ opacity: 0 }, { opacity: 0.22 }], { duration: 200 }); return; }
     const a = prev.spot;
     const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x + a.w, b.x + b.w);
     const m: Spot = { x: x0 + (b.x > a.x ? (x1 - x0) * 0.08 : 0), y: b.y, w: (x1 - x0) * 0.92, h: b.h };

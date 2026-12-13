@@ -51,6 +51,8 @@
     // After this flush, once every new card is mounted and laid out, but before the next paint.
     queueMicrotask(() => {
       const viewH = window.innerHeight;
+      // Read every new rect first, then start the animations, so layout is computed only once.
+      const moves: { el: HTMLElement; dx: number; dy: number; i: number }[] = [];
       clips.forEach((clip, i) => {
         const el = cardEls.get(clip.path);
         const a = from.get(clip.path);
@@ -59,10 +61,13 @@
         const dx = a.left - b.left, dy = a.top - b.top;
         if (!dx && !dy) return;
         if ((a.bottom < 0 || a.top > viewH) && (b.bottom < 0 || b.top > viewH)) return;
+        moves.push({ el, dx, dy, i });
+      });
+      for (const { el, dx, dy, i } of moves) {
         el.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
           duration: RESTACK_MS, delay: Math.min(i, 12) * 25, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', fill: 'backwards',
         });
-      });
+      }
       requestAnimationFrame(() => (restacking = false));
     });
   });

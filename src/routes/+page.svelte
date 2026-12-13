@@ -127,13 +127,14 @@
     showSettings = true;
   }
 
-  /** The update banner slides up and away, and the space it took closes. */
-  function slideAway(node: Element): TransitionConfig {
-    const h = (node as HTMLElement).offsetHeight;
+  /** The update banner slides up and fades (transform and opacity only); the content below
+      moves up once when it is gone. Under reduced motion it is a plain fade. */
+  function slideAway(_node: Element): TransitionConfig {
+    const still = reducedMotion();
     return {
-      duration: reducedMotion() ? 0 : 320,
+      duration: still ? 180 : 320,
       easing: cubicOut,
-      css: (t, u) => `overflow: hidden; height: ${t * h}px; opacity: ${t}; transform: translateY(${-14 * u}px) scale(${0.98 + 0.02 * t});`,
+      css: (t, u) => still ? `opacity: ${t};` : `opacity: ${t}; transform: translateY(${-14 * u}px) scale(${0.98 + 0.02 * t});`,
     };
   }
 
@@ -568,6 +569,8 @@
     cursor: pointer;
   }
   .clear:hover { background: var(--line); }
+  /* The search capsule clips its overflow (for the drifting text): keep the ring inside it. */
+  .clear:focus-visible { outline-offset: 0; }
   .clear .x { display: inline-block; }
   .clear:hover .x { animation: mv-quarter 300ms var(--ease-out) forwards; }
 
