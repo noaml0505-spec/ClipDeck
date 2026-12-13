@@ -490,6 +490,8 @@ body.reduced .busy .fill { opacity: 0.5; }
       <div class="rm-box rtl">
         <button class="switch" id="rmToggle" role="switch" aria-checked="false"><span class="track2"><span class="knob"></span></span><span class="label">הדמיית הפחתת תנועה</span></button>
         <small>כשמופעל (או כשהמערכת מבקשת <bdi dir="ltr">prefers-reduced-motion</bdi>) כל תנועה הופכת לדהייה פשוטה.</small>
+        <button class="switch on" id="sqToggle" role="switch" aria-checked="true"><span class="track2"><span class="knob"></span></span><span class="label">פינות Squircle</span></button>
+        <small>פינות "רציפות" כמו אצל אפל בכל כרטיס, תפריט, חלון וכפתור מרובע. כפתורי גלולה ועיגולים נשארים עגולים, כמו אצל אפל. כבו כדי להשוות.</small>
       </div>
       <div class="legend rtl">
         <div><b>בהירות</b> — אין טקסט מתחת ל־12px; האפור המשני הועלה מ־<code>#8c92a3</code> ל־<code>--muted: #a0a6b6</code> (≈7.8:1 על הרקע, ≈5.3:1 על זכוכית; הישן היה ≈4.2:1 על זכוכית); לכל כפתור טבעת מיקוד ענברית 2px עם רווח 2px (<code>:focus-visible</code>).</div>
@@ -1686,6 +1688,28 @@ initTrim();
 initSettings();
 initDialog();
 initWelcome();
+</script>
+<script>
+/* Squircle preview: continuous corners on every rounded rectangle; capsules (>=100px) and circles (%) stay round.
+   Radius is scaled x1.5 so the squircle reads as round as the old arc. */
+(() => {
+  const btn = document.getElementById('sqToggle');
+  let on = true;
+  const apply = (el) => {
+    if (!(el instanceof Element)) return;
+    const r = el.dataset.sqR ?? getComputedStyle(el).borderTopLeftRadius;
+    if (!r || r === '0px' || r.includes('%') || parseFloat(r) >= 100) return;
+    if (on) { el.dataset.sqR = r; el.style.borderRadius = (parseFloat(r) * 1.5) + 'px'; el.style.setProperty('corner-shape', 'squircle'); }
+    else if (el.dataset.sqR) { el.style.borderRadius = ''; el.style.removeProperty('corner-shape'); delete el.dataset.sqR; }
+  };
+  const all = () => document.querySelectorAll('body *').forEach(apply);
+  new MutationObserver((ms) => {
+    if (!on) return;
+    for (const m of ms) m.addedNodes.forEach((n) => { if (n instanceof Element) { apply(n); n.querySelectorAll('*').forEach(apply); } });
+  }).observe(document.body, { childList: true, subtree: true });
+  btn.addEventListener('click', () => { on = !on; btn.classList.toggle('on', on); btn.setAttribute('aria-checked', String(on)); all(); });
+  all();
+})();
 </script>
 </body>
 </html>

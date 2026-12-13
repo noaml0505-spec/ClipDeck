@@ -34,6 +34,21 @@ press, result**.
 5. Reduced motion: when Windows asks for less motion (`prefers-reduced-motion: reduce`) every motion becomes a
    simple fade; results still show (e.g. the check / "Copied" pill appears without movement).
 
+6. **Squircle corners everywhere (owner request, 2026-12-13).** Every rounded rectangle — cards, thumbnails,
+   menus, submenus, dialogs, sheets, panels, the player, toasts, square/rectangular buttons, inputs, badges —
+   uses Apple-style continuous corners via CSS `corner-shape: squircle` (WebView2 on this machine is 158;
+   supported since Chromium 139; older engines fall back to plain rounded corners automatically).
+   - **Matching (התאמה):** replace today's 16 ad-hoc radius values with one radius scale of tokens in
+     `app.css` (e.g. `--r-xs`, `--r-sm`, `--r-md`, `--r-lg`, `--r-xl`), each ≈1.5× the old value it replaces so
+     a squircle reads as round as the old arc (the demo's toggle uses ×1.5). Nested shapes are concentric:
+     inner radius = outer radius − the padding between them (e.g. thumbnail inside a card, segmented thumb
+     inside its track, menu highlight inside the menu).
+   - **Capsules and circles stay round** (pills with `999px`, round icon buttons with `50%`), as in Apple's own
+     UI — Claude's call; the owner can override.
+   - Focus rings, selection rings and press shadows follow the same shape (they use the element's own
+     radius/corner-shape, or `outline` which follows `corner-shape`).
+   - The demo has a "פינות Squircle" switch to compare on/off.
+
 ## Non-goals
 
 - No change to features, layout structure, colours other than `--muted`, or copy (labels stay English).
