@@ -3,7 +3,8 @@
   import { dayLabel } from '$lib/format';
   import { groupByGame } from '$lib/games';
   import { flip } from 'svelte/animate';
-  import { fade, flipDuration, pop, shrink } from '$lib/motion';
+  import { untrack } from 'svelte';
+  import { DUR, fade, flipDuration, pop, shrink } from '$lib/motion';
   import ClipCard from './ClipCard.svelte';
   import Slice from './Slice.svelte';
 
@@ -22,6 +23,51 @@
   // Reordering thousands of cards with flip stalls the grid, so big libraries render without it.
   const FLIP_MAX_CLIPS = 300;
   let animateFlip = $derived(clips.length <= FLIP_MAX_CLIPS);
+
+  // Day/Game restack: switching grouping rebuilds every section, so each card flies from where it
+  // was to its new place (one measure before, one after, then translate only). Same <=300 rule as
+  // flip; above it, or under reduced motion, the new groups simply fade in.
+  const RESTACK_MS = 460;
+  const cardEls = new Map<string, HTMLElement>();
+  function track(node: HTMLElement, path: string) {
+    cardEls.set(path, node);
+    return { destroy: () => { if (cardEls.get(path) === node) cardEls.delete(path); } };
+  }
+  let restacking = false;
+  let restackFrom: Map<string, DOMRect> | null = null;
+  let shownGroupBy = untrack(() => groupBy);
+  $effect.pre(() => {
+    if (groupBy === shownGroupBy) return;
+    shownGroupBy = groupBy;
+    if (!animateFlip || flipDuration() === 0) return;
+    restackFrom = new Map([...cardEls].map(([path, el]) => [path, el.getBoundingClientRect()]));
+    restacking = true;
+  });
+  $effect(() => {
+    void groupBy;
+    const from = restackFrom;
+    if (!from) return;
+    restackFrom = null;
+    // After this flush, once every new card is mounted and laid out, but before the next paint.
+    queueMicrotask(() => {
+      const viewH = window.innerHeight;
+      clips.forEach((clip, i) => {
+        const el = cardEls.get(clip.path);
+        const a = from.get(clip.path);
+        if (!el || !a) return;
+        const b = el.getBoundingClientRect();
+        const dx = a.left - b.left, dy = a.top - b.top;
+        if (!dx && !dy) return;
+        if ((a.bottom < 0 || a.top > viewH) && (b.bottom < 0 || b.top > viewH)) return;
+        el.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
+          duration: RESTACK_MS, delay: Math.min(i, 12) * 25, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', fill: 'backwards',
+        });
+      });
+      requestAnimationFrame(() => (restacking = false));
+    });
+  });
+  // During a restack the cards fly instead of popping in.
+  const introMs = (ms: number) => (restacking ? 0 : ms);
 
   // Clips arrive newest first; group consecutive clips by day (or by game), remembering each
   // clip's index.
@@ -53,13 +99,13 @@
 {/snippet}
 
 {#each groups as group (group.key)}
-  <section in:fade|global>
+  <section in:fade|global={{ duration: introMs(DUR.base) }}>
     <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">
       <!-- Two variants: an animate: directive measures every card on each update, even at 0 ms. -->
       {#if animateFlip}
         {#each group.items as { clip, index }, i (clip.path)}
-          <div animate:flip={{ duration: flipDuration() }} in:pop|global={{ delay: Math.min(i, 12) * 25, y: 14 }} out:shrink>
+          <div use:track={clip.path} animate:flip={{ duration: flipDuration() }} in:pop|global={{ delay: introMs(Math.min(i, 12) * 25), duration: introMs(DUR.base), y: 14 }} out:shrink>
             {@render card(clip, index)}
           </div>
         {/each}

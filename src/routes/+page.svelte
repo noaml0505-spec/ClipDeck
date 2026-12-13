@@ -11,6 +11,9 @@
   import { isScanning, LibraryView } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
+  import { result } from '$lib/feedback';
+  import { cubicOut } from 'svelte/easing';
+  import type { TransitionConfig } from 'svelte/transition';
   import ContextMenu, { type MenuItem } from '$lib/components/ContextMenu.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -64,6 +67,76 @@
       showToast(String(e));
     }
   }
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+  // Search ✕: the filter clears at once while a copy of the old text drifts out to the left.
+  let searchInput = $state<HTMLInputElement>();
+  function clearSearch() {
+    const text = query;
+    query = '';
+    const input = searchInput;
+    if (!input) return;
+    input.focus();
+    if (!text) return;
+    const ghost = document.createElement('span');
+    ghost.className = 'search-ghost';
+    ghost.textContent = text;
+    ghost.style.left = `${input.offsetLeft}px`;
+    input.parentElement!.append(ghost);
+    const drift = reducedMotion()
+      ? ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180 })
+      : ghost.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(-40px)', opacity: 0 }], { duration: 240, easing: OUT });
+    drift.finished.finally(() => ghost.remove()).catch(() => {});
+  }
+
+  // Segmented controls: the glass thumb slides like a liquid, stretching mid-way and settling with
+  // a small overshoot. Its resting place still comes from the `.right` class.
+  function liquid(seg: HTMLElement, right: boolean) {
+    let last = right;
+    return {
+      update(next: boolean) {
+        if (next === last) return;
+        last = next;
+        const thumb = seg.querySelector<HTMLElement>('.seg-thumb');
+        if (!thumb) return;
+        if (reducedMotion()) {
+          thumb.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 200 });
+          return;
+        }
+        const w = thumb.offsetWidth;
+        const from = next ? 0 : w, to = next ? w : 0, dir = Math.sign(to - from);
+        thumb.animate([
+          { transform: `translateX(${from}px) scale(1, 1)` },
+          { transform: `translateX(${from + (to - from) * 0.5}px) scale(1.3, 0.86)`, offset: 0.42 },
+          { transform: `translateX(${to + dir * 3}px) scale(0.97, 1.04)`, offset: 0.76 },
+          { transform: `translateX(${to}px) scale(1, 1)` },
+        ], { duration: 440, easing: OUT });
+      },
+    };
+  }
+
+  // Settings ⚙: a full turn on press; the panel opens at once.
+  function openSettings(e: MouseEvent) {
+    const btn = e.currentTarget as HTMLElement;
+    const svg = btn.querySelector('svg');
+    if (svg && !reducedMotion()) {
+      const start = btn.matches(':hover') ? 90 : 0; // where the hover quarter-turn left it
+      svg.animate([{ transform: `rotate(${start}deg)` }, { transform: `rotate(${start + 360}deg)` }], { duration: 520, easing: OUT });
+    }
+    showSettings = true;
+  }
+
+  /** The update banner slides up and away, and the space it took closes. */
+  function slideAway(node: Element): TransitionConfig {
+    const h = (node as HTMLElement).offsetHeight;
+    return {
+      duration: reducedMotion() ? 0 : 320,
+      easing: cubicOut,
+      css: (t, u) => `overflow: hidden; height: ${t * h}px; opacity: ${t}; transform: translateY(${-14 * u}px) scale(${0.98 + 0.02 * t});`,
+    };
+  }
+
   let overlay = $state<ReturnType<typeof PlayerOverlay>>();
   // A path we just created (rename/edit) that the next library update may not contain yet.
   let pendingPath: string | null = null;
@@ -291,25 +364,32 @@
     <h1>ClipDeck</h1>
     <label class="search">
       <Icon name="search" size={16} />
-      <input placeholder="Search clips" bind:value={query} spellcheck="false"
-        onkeydown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); query = ''; } }} />
+      <input placeholder="Search clips" bind:value={query} bind:this={searchInput} spellcheck="false"
+        onkeydown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); clearSearch(); } }} />
       {#if query}
-        <button class="clear" aria-label="Clear search" title="Clear search" onclick={() => (query = '')} transition:pop={{ y: 0, from: 0.4, spring: true }}>✕</button>
+        <button class="clear" aria-label="Clear search" title="Clear search" onclick={clearSearch} transition:pop={{ y: 0, from: 0.2, spring: true }}><span class="x">✕</span></button>
       {/if}
     </label>
-    <div class="seg" class:right={favoritesOnly} role="radiogroup" aria-label="Show">
+    <div class="seg amber" class:right={favoritesOnly} role="radiogroup" aria-label="Show" use:liquid={favoritesOnly}>
       <span class="seg-thumb"></span>
-      <button role="radio" aria-checked={!favoritesOnly} class:active={!favoritesOnly} onclick={() => (favoritesOnly = false)}>All</button>
-      <button role="radio" aria-checked={favoritesOnly} class:active={favoritesOnly} title="Show favorites only"
+      <button role="radio" aria-checked={!favoritesOnly} class="b-all" class:active={!favoritesOnly} onclick={() => (favoritesOnly = false)}><span class="lbl">All</span></button>
+      <button role="radio" aria-checked={favoritesOnly} class="b-fav" class:active={favoritesOnly} title="Show favorites only"
+        use:result={{ kind: 'burst', key: favPops }}
         onclick={() => { if (!favoritesOnly) favPops++; favoritesOnly = true; }}>
-        {#key favPops}<span class="fav-icon" class:pop={favPops > 0}><Icon name={favoritesOnly ? 'star-filled' : 'star'} size={15} /></span>{/key}
-        Favorites
+        <span class="fav-icon"><Icon name={favoritesOnly ? 'star-filled' : 'star'} size={15} /><span class="sparks" aria-hidden="true">{#each Array(8) as _, i}<i style:--a="{i * 45}deg"></i>{/each}</span></span>
+        <span class="lbl">Favorites</span>
       </button>
     </div>
-    <div class="seg" class:right={groupBy === 'game'} role="radiogroup" aria-label="Group by">
+    <div class="seg" class:right={groupBy === 'game'} role="radiogroup" aria-label="Group by" use:liquid={groupBy === 'game'}>
       <span class="seg-thumb"></span>
-      <button role="radio" aria-checked={groupBy === 'day'} class:active={groupBy === 'day'} title="Group by day" onclick={() => setGroupBy('day')}>Day</button>
-      <button role="radio" aria-checked={groupBy === 'game'} class:active={groupBy === 'game'} title="Group by game" onclick={() => setGroupBy('game')}>Game</button>
+      <button role="radio" aria-checked={groupBy === 'day'} class="b-day" class:active={groupBy === 'day'} title="Group by day" onclick={() => setGroupBy('day')}>
+        <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5.5" width="15" height="14" rx="2" /><path d="M4.5 10h15M9 3.5v4M15 3.5v4" /></svg>
+        <span class="lbl">Day</span>
+      </button>
+      <button role="radio" aria-checked={groupBy === 'game'} class="b-game" class:active={groupBy === 'game'} title="Group by game" onclick={() => setGroupBy('game')}>
+        <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8.5h10a4 4 0 0 1 3.9 4.8l-.8 3.6a2.3 2.3 0 0 1-4 .9L14.5 16h-5l-1.6 1.8a2.3 2.3 0 0 1-4-.9l-.8-3.6A4 4 0 0 1 7 8.5z" /><path d="M8 11.5v3M6.5 13h3M15.5 12h.01M17.5 14h.01" /></svg>
+        <span class="lbl">Game</span>
+      </button>
     </div>
     {#if loaded}
       {#key `${visible.length}/${clips.length}`}
@@ -317,22 +397,25 @@
       {/key}
     {/if}
     <span class="spacer"></span>
-    <button class="icon" onclick={() => (showSettings = true)} aria-label="Settings" title="Settings">
-      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7.4-2.5.1-1-.1-1 2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6-.1 1 .1 1-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    <button class="icon cog" onclick={openSettings} aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7.4-2.5.1-1-.1-1 2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6-.1 1 .1 1-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
     </button>
   </header>
 
   {#if update && update.version !== dismissedUpdate}
-    <div class="update" role="status" transition:reveal>
-      <span class="update-dot"></span>
-      <span>ClipDeck {update.version} is ready to install.</span>
-      <span class="spacer"></span>
-      {#if installing}
-        <span class="muted" in:fade><span class="spinner"></span> Updating… ClipDeck will reopen in a moment.</span>
-      {:else}
-        <button class="later" onclick={() => (dismissedUpdate = update!.version)}>Later</button>
-        <button class="primary small" onclick={runUpdate}>Update now</button>
-      {/if}
+    <div class="update-wrap" in:reveal out:slideAway>
+      <div class="update" role="status">
+        <span class="update-dot"></span>
+        <span>ClipDeck {update.version} is ready to install.</span>
+        <span class="spacer"></span>
+        {#if installing}<span class="muted" in:fade>ClipDeck will reopen in a moment.</span>{/if}
+        {#if !installing}<button class="later" onclick={() => (dismissedUpdate = update!.version)}><span class="lbl">Later</span></button>{/if}
+        <button class="primary b-update" class:is-busy={installing} aria-busy={installing} disabled={installing} data-no-ripple onclick={runUpdate}>
+          <span class="fill" aria-hidden="true"></span>
+          {#if installing}<span class="spinner" aria-hidden="true"></span>{:else}<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5v10M7.5 10.5 12 15l4.5-4.5M5 19.5h14" /></svg>{/if}
+          <span class="lbl">{installing ? 'Updating…' : 'Update now'}</span>
+        </button>
+      </div>
     </div>
   {/if}
   {#if problem && settings.folders.length > 0}<div class="problem" role="alert" transition:reveal>{problem}</div>{/if}
@@ -424,23 +507,71 @@
 
 <style>
   .app { height: 100vh; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 12px; padding: 12px 28px; border-bottom: 1px solid var(--line); }
-  h1 { margin: 0 8px 0 0; font: 700 18px var(--font-display); letter-spacing: -0.01em; }
+  /* The top bar floats as glass above the content (elevation 2). */
+  header {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 16px 0;
+    padding: 12px 18px;
+    border-radius: var(--r-xl);
+    corner-shape: squircle;
+    background: var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim), var(--elev-2);
+  }
+  h1 { margin: 0 6px 0 0; font: 700 18px var(--font-display); letter-spacing: -0.01em; }
   .search {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
     width: min(320px, 30vw);
-    transition: width var(--dur-slow) var(--ease-out), box-shadow var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
-    padding: 0 10px;
+    padding: 0 6px 0 10px;
     border-radius: 999px;
     background: var(--glass-fill);
     backdrop-filter: var(--glass-blur);
     color: var(--muted);
     box-shadow: var(--glass-rim);
+    overflow: hidden;
+    transition: box-shadow var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
   }
-  .search:focus-within { box-shadow: 0 0 0 2px var(--amber); width: min(440px, 38vw); color: var(--amber); }
+  .search:focus-within { box-shadow: 0 0 0 2px var(--amber); color: var(--amber); }
   .search input { flex: 1; min-width: 0; padding: 7px 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; user-select: text; }
+  .search :global(.search-ghost) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    color: var(--text);
+    white-space: pre;
+    pointer-events: none;
+  }
+  .search :global(svg) { transition: transform var(--dur-slow) var(--ease-spring); }
+  .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
+  /* ✕: hover turns it a quarter; press shrinks it into the field (its exit); the text drifts out. */
+  .clear {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .clear:hover { background: var(--line); }
+  .clear .x { display: inline-block; }
+  .clear:hover .x { animation: mv-quarter 300ms var(--ease-out) forwards; }
+
+  /* Segmented controls: a capsule with a capsule thumb (concentric by construction). */
   .seg {
     position: relative;
     display: grid;
@@ -457,53 +588,59 @@
     bottom: 3px;
     left: 3px;
     width: calc(50% - 3px);
-    border-radius: var(--r-md);
-    corner-shape: squircle;
+    border-radius: 999px;
     background: var(--surface-2);
     box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(0 0 0 / 0.3);
-    transition: transform var(--dur-slow) var(--ease-spring), background-color var(--dur) var(--ease-out), box-shadow var(--dur);
+    transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur);
   }
-  .seg.right .seg-thumb { transform: translateX(100%); background: rgb(245 180 60 / 0.16); box-shadow: 0 0 0 1px rgb(245 180 60 / 0.45); }
+  .seg.right .seg-thumb { transform: translateX(100%); }
+  .seg.amber.right .seg-thumb { background: rgb(245 180 60 / 0.16); box-shadow: 0 0 0 1px rgb(245 180 60 / 0.45); }
   .seg button {
     position: relative;
     z-index: 1;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 5px 12px;
+    padding: 5px 13px;
     border: 0;
-    border-radius: var(--r-md);
-    corner-shape: squircle;
+    border-radius: 999px;
+    corner-shape: round;
     background: none;
     color: var(--muted);
+    font-size: 13px;
     cursor: pointer;
   }
-  .seg button:hover { color: var(--text); }
-  .seg button.active { color: var(--text); }
-  .seg.right button.active { color: var(--amber); }
-  .clear {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 0;
+  .seg button:active:not(:disabled) { box-shadow: none; }
+  .seg button:hover, .seg button.active { color: var(--text); }
+  .seg.amber.right button.active { color: var(--amber); }
+  .seg .lbl, .seg-ico, .fav-icon { display: inline-block; }
+  /* All squashes; the star twirls; the calendar flips its page; the controller tilts. */
+  .b-all:hover .lbl { animation: mv-squash 460ms var(--ease-out); }
+  .b-fav:hover .fav-icon { animation: mv-twirl 560ms var(--ease-spring); }
+  .b-day:hover .seg-ico { animation: mv-cal-flip 420ms var(--ease-out); transform-origin: 50% 20%; }
+  .b-game:hover .seg-ico { animation: mv-tilt 520ms var(--ease-out); }
+  /* Favorites result: the star fills, pops and throws a few sparks once the thumb has arrived. */
+  .fav-icon { position: relative; line-height: 0; }
+  .sparks { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+  .sparks i {
+    position: absolute;
+    left: -2.5px;
+    top: -2.5px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 12px;
-    cursor: pointer;
+    background: var(--amber);
+    opacity: 0;
   }
-  /* ✕ spins a quarter turn, the way a close button "unscrews". */
-  .clear:hover { color: var(--text); background: var(--line); animation: mv-quarter 460ms var(--ease-spring); }
-  /* All: squashes down and pops back up. Favorites: swings like a pendulum, star twirling. */
-  .seg button:nth-of-type(1):hover { animation: mv-squash 460ms var(--ease-out); }
-  .seg button:nth-of-type(2) { transform-origin: 50% 0; }
-  .seg button:nth-of-type(2):hover { animation: mv-swing 640ms var(--ease-out); }
-  .seg button:nth-of-type(2):hover .fav-icon:not(.pop) { animation: mv-twirl 560ms var(--ease-spring); }
-  .search :global(svg) { transition: transform var(--dur-slow) var(--ease-spring); }
-  .search:focus-within :global(svg) { transform: scale(1.15) rotate(-12deg); }
+  .b-fav:global(.result-burst) .fav-icon { animation: star-pop 360ms var(--ease-spring) 200ms backwards; }
+  .b-fav:global(.result-burst) .sparks i { animation: spark 520ms var(--ease-out) 200ms; }
+  .b-fav:global(.result-burst.result-fade) .fav-icon { animation: none; filter: drop-shadow(0 0 4px rgb(245 180 60 / 0.8)); }
+  @keyframes star-pop { from { transform: scale(0.6); } 60% { transform: scale(1.2); } to { transform: scale(1); } }
+  @keyframes spark {
+    from { opacity: 1; transform: rotate(var(--a)) translateX(0) scale(1); }
+    to { opacity: 0; transform: rotate(var(--a)) translateX(18px) scale(0.3); }
+  }
   .skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(260px, calc((100% - 3 * 18px) / 4)), 1fr)); gap: 22px 18px; padding-top: 38px; }
   .ghost-thumb, .ghost-line {
     border-radius: var(--r-lg);
@@ -515,9 +652,6 @@
   .ghost-line { height: 12px; width: 60%; margin-top: 10px; border-radius: var(--r-sm); corner-shape: squircle; }
   @keyframes shimmer { to { background-position: -150% 0; } }
   .count { display: inline-block; }
-  .later { transition: color var(--dur), background-color var(--dur), transform var(--dur) var(--ease-spring); }
-  .later:hover { animation: mv-nudge-r 520ms var(--ease-out); }
-  .primary.small:hover:not(:disabled) { animation: mv-float 520ms var(--ease-out), mv-glow 700ms var(--ease-out); }
   .toast::after {
     content: '';
     position: absolute;
@@ -533,31 +667,77 @@
     animation: countdown 2.5s linear forwards;
   }
   @keyframes countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-  .fav-icon { display: grid; }
-  .pop { animation: pop var(--dur-slow) var(--ease-spring); }
-  @keyframes pop { 0% { transform: scale(0.6) rotate(-20deg); } 60% { transform: scale(1.3) rotate(8deg); } 100% { transform: none; } }
-  .icon svg { transition: transform var(--dur-slow) var(--ease-spring); }
-  .icon:hover svg { transform: rotate(60deg); }
   .count { transition: color var(--dur) var(--ease-out); }
   .count { color: var(--muted); font-size: 13px; }
   .spacer { flex: 1; }
-  .icon { border: 0; background: none; color: var(--muted); padding: 6px; border-radius: var(--r-sm); corner-shape: squircle; cursor: pointer; display: grid; }
-  .icon:hover { color: var(--text); background: var(--surface-2); }
-  .icon:hover svg { animation: mv-cog 600ms var(--ease-out) forwards; }
+  /* Settings ⚙: a round glass button; hover turns the gear a quarter, press a full turn. */
+  .cog {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: var(--muted);
+    background: var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-rim), 0 3px 10px rgb(0 0 0 / 0.28);
+    cursor: pointer;
+  }
+  .cog:hover { color: var(--text); background-color: var(--surface-2); }
+  .cog:active:not(:disabled) { box-shadow: var(--glass-rim), var(--press-shadow); }
+  .cog:hover svg { animation: mv-quarter 400ms var(--ease-out) forwards; }
+
+  /* Update banner: a floating amber card under the bar. */
+  .update-wrap { padding: 10px 16px 0; }
   .update {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 8px 28px;
+    padding: 8px 14px 8px 18px;
+    border-radius: var(--r-lg);
+    corner-shape: squircle;
     background: rgb(245 180 60 / 0.1);
-    border-bottom: 1px solid rgb(245 180 60 / 0.3);
+    box-shadow: inset 0 0 0 1px rgb(245 180 60 / 0.3), var(--elev-1);
+  }
+  .update .muted { color: var(--muted); font-size: 13px; }
+  .later { border: 0; background: none; color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer; }
+  .later:hover { color: var(--text); background: var(--surface-2); }
+  .later .lbl, .b-update .lbl { position: relative; display: inline-block; }
+  .later:hover .lbl { animation: mv-nudge-r 420ms var(--ease-out); }
+  /* Update now: floats with an amber glow on hover. There is no download progress, so while
+     installing it shows an indeterminate sweep (the app then quits and the installer reopens it). */
+  .primary.b-update {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 0;
+    padding: 7px 15px;
+    border-radius: 999px;
+    corner-shape: round;
+    font-size: 13px;
+    box-shadow: 0 4px 14px rgb(245 180 60 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.45);
+  }
+  .b-update:active:not(:disabled) { box-shadow: 0 1px 3px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.3); }
+  .b-update:hover:not(:disabled) { animation: mv-float 520ms var(--ease-out), mv-glow 900ms var(--ease-out); }
+  .b-update:disabled { cursor: default; }
+  .b-update .fill {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.4), transparent);
+    opacity: 0;
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+  .b-update.is-busy .fill { opacity: 1; animation: sweep 1.1s linear infinite; }
+  @keyframes sweep { to { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .b-update.is-busy .fill { transform: none; opacity: 0.5; background: rgb(255 255 255 / 0.32); }
   }
   .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); animation: pulse 1.8s var(--ease-out) infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(245 180 60 / 0.6); } 100% { box-shadow: 0 0 0 8px rgb(245 180 60 / 0); } }
-  .update .muted { color: var(--muted); }
-  .later { border: 0; background: none; color: var(--muted); padding: 6px 10px; border-radius: var(--r-md); corner-shape: squircle; cursor: pointer; }
-  .later:hover { color: var(--text); background: var(--surface-2); }
-  .primary.small { margin-top: 0; padding: 6px 14px; }
   .problem { padding: 10px 28px; background: rgb(229 83 75 / 0.14); border-bottom: 1px solid rgb(229 83 75 / 0.4); color: #ffb3a8; user-select: text; }
   /* z-index keeps the More ▾ dropdown above the scrolling grid. */
   .games { position: relative; z-index: 2; padding: 12px 28px 0; }
