@@ -157,6 +157,8 @@
   let titleSaved = $state(false);
   let titleBtn = $state<HTMLButtonElement>();
   let titleInput = $state<HTMLInputElement>();
+  // While a save, export or rename runs the player stays on this clip (no close, no Prev/Next).
+  const locked = $derived(progress !== null || renameBusy);
   const flashSaved = pulse((on) => (titleSaved = on), 900);
   async function startRename() {
     actionError = '';
@@ -189,6 +191,11 @@
       flashSaved();
     } catch (e) {
       actionError = String(e);
+      renameBusy = false;
+      // Keep the field open and ready: Enter retries, Esc cancels.
+      await tick();
+      titleInput?.focus();
+      titleInput?.select();
     } finally {
       renameBusy = false;
     }
@@ -332,7 +339,7 @@
     // A dialog or menu on top owns the keyboard.
     if (e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
     if (e.key === 'Escape') {
-      if (progress !== null) return;
+      if (locked) return;
       if (mode !== 'play') mode = 'play';
       else onclose();
     } else if (e.key === ' ' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement)) {
@@ -347,12 +354,12 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="backdrop" onclick={() => progress === null && onclose()} role="presentation" transition:fade={{ duration: DUR.slow }}></div>
+<div class="backdrop" onclick={() => !locked && onclose()} role="presentation" transition:fade={{ duration: DUR.slow }}></div>
 
 <div class="panel" role="dialog" aria-label={clip.name} in:zoom={{ from }} out:away>
   <header>
     {#if renaming}
-      <input class="title-in" bind:this={titleInput} value={clip.name} aria-label="Clip name" spellcheck="false" disabled={renameBusy}
+      <input class="title-in" bind:this={titleInput} value={clip.name} aria-label="Clip name" spellcheck="false" readonly={renameBusy} aria-busy={renameBusy}
         onkeydown={titleKey} onblur={() => finishRename(true, true)} />
     {:else}
       {#key clip.path}<button class="title" class:saved={titleSaved} bind:this={titleBtn} onclick={startRename} title="Rename" in:rise={{ y: 6 }}><span class="tname">{clip.name}</span><span class="pencil"><Icon name="pencil" size={15} /></span></button>{/key}
@@ -377,14 +384,14 @@
         <span class="ico"><Icon name="trash" /></span>
       </button>
       <span class="sep"></span>
-      <button class="tool close" onclick={onclose} disabled={progress !== null} aria-label="Close player">
+      <button class="tool close" onclick={onclose} disabled={locked} aria-label="Close player">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>
       </button>
     </div>
   </header>
 
   <div class="stage">
-    <button class="nav prev" disabled={index === 0 || progress !== null} onclick={() => go(-1)} aria-label="Previous clip"><span class="glyph">‹</span></button>
+    <button class="nav prev" disabled={index === 0 || locked} onclick={() => go(-1)} aria-label="Previous clip"><span class="glyph">‹</span></button>
     <div class="screen" style="--ratio: {ratio}">
       <div class="slide" bind:this={slide}>
         {#if !clip.hasVideo}
@@ -396,7 +403,7 @@
         <video bind:this={video} class:ready={firstFrame} onloadedmetadata={() => { if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight; }} onloadeddata={() => (firstFrame = true)} onclick={() => player?.toggle()} playsinline></video>
       </div>
     </div>
-    <button class="nav next" disabled={index === clips.length - 1 || progress !== null} onclick={() => go(1)} aria-label="Next clip"><span class="glyph">›</span></button>
+    <button class="nav next" disabled={index === clips.length - 1 || locked} onclick={() => go(1)} aria-label="Next clip"><span class="glyph">›</span></button>
   </div>
 
   <div class="controls">
@@ -500,7 +507,7 @@
   .tool { position: relative; display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 6px 8px; border-radius: var(--r-md); corner-shape: squircle; font-size: 13px; }
   .tool:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
   .tool.on { color: var(--amber); background: rgb(245 180 60 / 0.12); }
-  .ico { display: grid; place-items: center; }
+  .ico { position: relative; display: grid; place-items: center; }
   .ico > * { grid-area: 1 / 1; display: grid; transition: transform 260ms var(--ease-spring), opacity 160ms var(--ease-out); }
   .ico-check { opacity: 0; transform: scale(0.5) rotate(-30deg); }
   .sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
@@ -669,7 +676,7 @@
   .play:hover { box-shadow: 0 0 0 6px rgb(231 233 239 / 0.08); }
   .play:active { box-shadow: var(--press-shadow); }
   /* Play moves forward, the direction the video goes; the icon morphs between play and pause. */
-  .play:hover .pp { animation: mv-nudge-r 520ms var(--ease-out); }
+  .play:hover .pp { animation: mv-nudge-r 420ms var(--ease-out); }
   .pp path { transition: d 240ms var(--ease-out); }
   .clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 84px; }
   .volume { display: flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -742,5 +749,7 @@
   @media (prefers-reduced-motion: reduce) {
     .fill { transform: none; opacity: 0; }
     .is-busy .fill { opacity: 0.5; }
+    /* The blades and the lid stay put; nothing turns. */
+    .trim.snipping :global(:is(.bladeA, .bladeB)), .danger.lid-open :global(.lid) { transform: none; }
   }
 </style>
