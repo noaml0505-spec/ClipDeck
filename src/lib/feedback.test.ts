@@ -154,6 +154,17 @@ describe('result action', () => {
     expect(el.classes.has('result-burst')).toBe(true);
   });
 
+  it('action passes text and ms through', () => {
+    const el = target();
+    const action = result(el, null);
+    action.update({ kind: 'pill', key: 1, text: 'Copied', ms: 400 });
+    expect(el.dataset.resultText).toBe('Copied');
+    clock.advance(399);
+    expect(el.classes.has('result-pill')).toBe(true);
+    clock.advance(1);
+    expect(el.classes.size).toBe(0);
+  });
+
   it('destroy cancels a pending result', () => {
     const el = target();
     const action = result(el, null);

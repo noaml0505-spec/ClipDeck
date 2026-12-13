@@ -76,10 +76,11 @@ button { font: inherit; color: inherit; }
     color var(--dur) var(--ease-out),
     box-shadow var(--dur) var(--ease-out),
     opacity var(--dur) var(--ease-out),
-    filter var(--dur) var(--ease-out);
+    filter var(--dur) var(--ease-out),
+    outline-offset var(--dur-fast) var(--ease-spring);
 }
-:where(button):hover:not(:disabled) { translate: 0 -1px; }
-:where(button):active:not(:disabled) {
+:where(button:hover:not(:disabled)) { translate: 0 -1px; }
+:where(button:active:not(:disabled)) {
   translate: none;
   scale: 0.96;
   box-shadow: var(--press-shadow);
@@ -87,12 +88,11 @@ button { font: inherit; color: inherit; }
 }
 
 /* One focus ring for every focusable; components only adjust the offset where it would be clipped.
-   `outline` follows the element's corner-shape, so squircles get a squircle ring. */
-:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
-  transition: outline-offset var(--dur-fast) var(--ease-spring);
-}
+   `outline` follows the element's corner-shape, so squircles get a squircle ring.
+   :where() keeps it at zero specificity, so it never overrides a component's own transitions;
+   buttons and inputs already ease outline-offset in their base transition list above. */
+:where(:focus-visible) { outline: 2px solid var(--amber); outline-offset: 2px; }
+:where(:focus-visible:not(button, input, select)) { transition: outline-offset var(--dur-fast) var(--ease-spring); }
 
 /* Click ripple (see lib/ripple.ts). */
 .ripple-host {

@@ -65,10 +65,10 @@ export function busy(el: ResultTarget, on: boolean): void {
   else el.classList.remove('is-busy');
 }
 
-type Trigger = { kind: ResultKind; key: unknown } | null;
+type Trigger = { kind: ResultKind; key: unknown; text?: string; ms?: number } | null;
 
 /**
- * `use:result={{ kind, key }}` plays `kind` whenever `key` changes to a new non-null value
+ * `use:result={{ kind, key, text?, ms? }}` plays `kind` whenever `key` changes to a new non-null value
  * (bump the key when the real command succeeds). Mounting never plays.
  */
 export function result(node: ResultTarget, trigger: Trigger) {
@@ -76,7 +76,7 @@ export function result(node: ResultTarget, trigger: Trigger) {
   return {
     update(next: Trigger) {
       const key = next?.key ?? null;
-      if (next && key !== null && key !== last) playResult(node, next.kind);
+      if (next && key !== null && key !== last) playResult(node, next.kind, { text: next.text, ms: next.ms });
       last = key;
     },
     destroy() {
