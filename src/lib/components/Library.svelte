@@ -24,15 +24,15 @@
   // Clips arrive newest first; group consecutive clips by day (or by game), remembering each
   // clip's index.
   let groups = $derived.by(() => {
-    const out: { label: string; items: { clip: ClipInfo; index: number }[] }[] = [];
+    const out: { key: string; label: string; items: { clip: ClipInfo; index: number }[] }[] = [];
     if (groupBy === 'game') {
       const index = new Map(clips.map((c, i) => [c, i]));
-      for (const g of groupByGame(clips)) out.push({ label: g.label, items: g.items.map((clip) => ({ clip, index: index.get(clip)! })) });
+      for (const g of groupByGame(clips)) out.push({ key: g.key, label: g.label, items: g.items.map((clip) => ({ clip, index: index.get(clip)! })) });
       return out;
     }
     clips.forEach((clip, index) => {
       const label = dayLabel(clip.modifiedMs);
-      if (out.at(-1)?.label !== label) out.push({ label, items: [] });
+      if (out.at(-1)?.label !== label) out.push({ key: `day:${label}`, label, items: [] });
       out.at(-1)!.items.push({ clip, index });
     });
     return out;
@@ -49,7 +49,7 @@
   />
 {/snippet}
 
-{#each groups as group (group.label)}
+{#each groups as group (group.key)}
   <section in:fade|global>
     <h2>{group.label} <span><Slice text={String(group.items.length)} /></span></h2>
     <div class="grid">

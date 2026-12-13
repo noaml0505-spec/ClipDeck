@@ -12,24 +12,27 @@ export function gameLabel(c: ClipInfo): string {
   return c.gameSource === 'none' ? UNTAGGED : NOT_A_GAME;
 }
 
+export type GameGroup = { key: string; label: string; items: ClipInfo[] };
+
 /**
  * Clips split by game: games with the most clips first (ties by name), then Not a game, then
  * Untagged; empty groups are left out. Spellings that normalize alike share one group, labelled
- * with the first one seen. Items keep the input order (newest first).
+ * with the first one seen. Items keep the input order (newest first). `key` is unique even when
+ * a game is literally named "Untagged" or "Not a game".
  */
-export function groupByGame(clips: ClipInfo[]): { label: string; items: ClipInfo[] }[] {
-  const byKey = new Map<string, { label: string; items: ClipInfo[] }>();
-  let notAGame: { label: string; items: ClipInfo[] } | undefined;
-  let untagged: { label: string; items: ClipInfo[] } | undefined;
+export function groupByGame(clips: ClipInfo[]): GameGroup[] {
+  const byKey = new Map<string, GameGroup>();
+  let notAGame: GameGroup | undefined;
+  let untagged: GameGroup | undefined;
   for (const c of clips) {
     if (c.game === null) {
-      if (c.gameSource === 'none') (untagged ??= { label: UNTAGGED, items: [] }).items.push(c);
-      else (notAGame ??= { label: NOT_A_GAME, items: [] }).items.push(c);
+      if (c.gameSource === 'none') (untagged ??= { key: 'bucket:untagged', label: UNTAGGED, items: [] }).items.push(c);
+      else (notAGame ??= { key: 'bucket:not-a-game', label: NOT_A_GAME, items: [] }).items.push(c);
       continue;
     }
     const key = normalizeGame(c.game);
     let group = byKey.get(key);
-    if (!group) byKey.set(key, (group = { label: c.game, items: [] }));
+    if (!group) byKey.set(key, (group = { key: `game:${key}`, label: c.game, items: [] }));
     group.items.push(c);
   }
   const games = [...byKey.values()].sort(

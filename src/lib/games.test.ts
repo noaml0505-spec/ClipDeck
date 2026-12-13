@@ -52,4 +52,8 @@ describe('groupByGame', () => {
       [UNTAGGED, ['u1']],
     ]);
   });
+  it('keeps keys unique when a game is named like a bucket', () => {
+    const keys = groupByGame([clip('g', 'Untagged'), clip('u', null), clip('h', 'Not a game'), clip('n', null, 'manual')]).map((g) => g.key);
+    expect(new Set(keys).size).toBe(4);
+  });
 });

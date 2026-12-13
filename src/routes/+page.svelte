@@ -6,7 +6,7 @@
     type ClipInfo, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
-  import { gameCounts, groupByGame, normalizeGame } from '$lib/games';
+  import { groupByGame, normalizeGame } from '$lib/games';
   import { isScanning, LibraryView } from '$lib/progress';
   import { fade, pop, reveal, rise } from '$lib/motion';
   import { installRipples } from '$lib/ripple';
@@ -65,7 +65,7 @@
 
   let favorites = $derived(new Set(settings.favorites.map((f) => f.toLowerCase())));
   // Chip counts cover the whole library and are worked out once per library change.
-  let games = $derived(gameCounts(clips));
+  let games = $derived(groupByGame(clips).map((g) => ({ key: g.key, label: g.label, count: g.items.length })));
   // The chosen chip, as currently spelled; null once its last clip is gone or retagged.
   let activeGame = $derived(gameFilter === null ? null : (games.find((g) => normalizeGame(g.label) === normalizeGame(gameFilter!))?.label ?? null));
   let visible = $derived(filterClips(clips, query, favoritesOnly, favorites, activeGame));

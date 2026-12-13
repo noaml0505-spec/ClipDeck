@@ -2,8 +2,8 @@
   import { DUR, fade, pop } from '$lib/motion';
 
   let { games, total, active, onselect }: {
-    /** Chips in display order (see `gameCounts`). */
-    games: { label: string; count: number }[];
+    /** Chips in display order (see `groupByGame`; keys stay unique even if a game is named like a bucket). */
+    games: { key: string; label: string; count: number }[];
     total: number;
     /** Label of the chosen chip; null = All games. */
     active: string | null;
@@ -35,9 +35,11 @@
     moreWidth = Math.max(...els.slice(games.length + 1).map((el) => el.offsetWidth));
   });
 
+  // Until the first measure the chips stay hidden, so they never flash at full length.
+  let ready = $derived(width > 0 && widths.length === games.length + 1);
   // How many game chips fit on one line next to "All games" (and the More button if needed).
   let fit = $derived.by(() => {
-    if (!width || widths.length !== games.length + 1) return games.length;
+    if (!ready) return games.length;
     const sum = (n: number) => widths.slice(0, n + 1).reduce((a, w) => a + w + GAP, -GAP);
     if (sum(games.length) <= width) return games.length;
     let n = games.length;
@@ -58,11 +60,11 @@
 
 <svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.stopPropagation(); open = false; } }} />
 
-<div class="row" bind:this={row} role="radiogroup" aria-label="Game">
+<div class="row" class:pending={!ready} bind:this={row} role="radiogroup" aria-label="Game">
   <button class="chip" class:on={active === null} role="radio" aria-checked={active === null} onclick={() => choose(null)}>
     All games <b>{total}</b>
   </button>
-  {#each shown as g (g.label)}
+  {#each shown as g (g.key)}
     <button class="chip" class:on={active === g.label} role="radio" aria-checked={active === g.label} title={g.label}
       onclick={() => choose(g.label)} in:pop={{ y: 0, from: 0.85 }}>
       <span class="label">{g.label}</span> <b>{g.count}</b>
@@ -77,7 +79,7 @@
       {#if open}
         <div class="catcher" role="presentation" onclick={() => (open = false)}></div>
         <div class="menu" role="menu" in:pop={{ from: 0.92, y: -4, duration: DUR.base }} out:fade={{ duration: DUR.fast }}>
-          {#each overflow as g (g.label)}
+          {#each overflow as g (g.key)}
             <button role="menuitemradio" aria-checked={active === g.label} class:on={active === g.label} onclick={() => choose(g.label)}>
               <span class="check">{active === g.label ? '✓' : ''}</span>
               <span class="label">{g.label}</span>
@@ -91,16 +93,23 @@
 </div>
 
 <!-- Invisible copy of every chip, used only to measure widths for the overflow. -->
-<div class="row measure" bind:this={measure} aria-hidden="true">
+<!-- The zero-size, clipped wrapper keeps it from widening the page however many games there are. -->
+<div class="measure-wrap" aria-hidden="true">
+<div class="row measure" bind:this={measure}>
   <span class="chip">All games <b>{total}</b></span>
-  {#each games as g (g.label)}<span class="chip"><span class="label">{g.label}</span> <b>{g.count}</b></span>{/each}
+  {#each games as g (g.key)}<span class="chip"><span class="label">{g.label}</span> <b>{g.count}</b></span>{/each}
   <span class="chip more"><span class="label">More</span> <span class="caret">▾</span></span>
   {#if active !== null}<span class="chip more"><span class="label">{active}</span> <span class="caret">▾</span></span>{/if}
 </div>
+</div>
 
 <style>
-  .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .measure { position: absolute; visibility: hidden; pointer-events: none; height: 0; overflow: hidden; }
+  /* Never wider than the page: chips past the edge are clipped sideways (the dropdown still
+     opens downwards), with room left for the hover ring. */
+  .row { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: clip; overflow-clip-margin: 4px; }
+  .row.pending { visibility: hidden; }
+  .measure-wrap { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; contain: strict; visibility: hidden; pointer-events: none; }
+  .measure { width: max-content; }
   .chip {
     display: inline-flex;
     flex: none;
