@@ -2,6 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+/// Reads a text file as UTF-8, ignoring a leading byte order mark.
+fn read_text(p: impl AsRef<Path>) -> std::io::Result<String> {
+    let s = std::fs::read_to_string(p)?;
+    Ok(s.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(s))
+}
+
 /// Lowercase with all whitespace removed: the equality used for game names everywhere.
 pub fn normalize(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace()).flat_map(|c| c.to_lowercase()).collect()
@@ -36,7 +42,7 @@ impl Catalog {
         let mut libs: Vec<PathBuf> = Vec::new();
         for root in steam_roots {
             push_unique(&mut libs, root.clone());
-            if let Ok(text) = std::fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
+            if let Ok(text) = read_text(root.join("steamapps").join("libraryfolders.vdf")) {
                 for (k, v) in vdf_pairs(&text) {
                     if k == "path" {
                         push_unique(&mut libs, PathBuf::from(v));
@@ -52,7 +58,7 @@ impl Catalog {
                 if !(fname.starts_with("appmanifest_") && fname.ends_with(".acf")) {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+                let Ok(text) = read_text(e.path()) else { continue };
                 let (mut name, mut installdir) = (None, None);
                 for (k, v) in vdf_pairs(&text) {
                     match k.as_str() {
@@ -73,7 +79,7 @@ impl Catalog {
                 if e.path().extension().and_then(|x| x.to_str()) != Some("item") {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+                let Ok(text) = read_text(e.path()) else { continue };
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
                 let name = v.get("DisplayName").and_then(|x| x.as_str()).unwrap_or("").trim();
                 let loc = v.get("InstallLocation").and_then(|x| x.as_str()).unwrap_or("").trim();
@@ -156,16 +162,24 @@ fn vdf_pairs(text: &str) -> Vec<(String, String)> {
 
 #[cfg(windows)]
 fn steam_root() -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("reg")
-        .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().find(|l| l.contains("SteamPath"))?;
-    let val = line.split("REG_SZ").nth(1)?.trim();
-    (!val.is_empty()).then(|| PathBuf::from(val.replace('/', "\\")))
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let sub: Vec<u16> = "Software\\Valve\\Steam".encode_utf16().chain(Some(0)).collect();
+    let val: Vec<u16> = "SteamPath".encode_utf16().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    let mut bytes = (buf.len() * 2) as u32;
+    let rc = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, sub.as_ptr(), val.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes)
+    };
+    if rc == 0 {
+        let n = (bytes as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..n]);
+        let s = s.trim_end_matches('\0').trim();
+        if !s.is_empty() {
+            return Some(PathBuf::from(s.replace('/', "\\")));
+        }
+    }
+    let p = PathBuf::from(std::env::var_os("ProgramFiles(x86)")?).join("Steam");
+    p.is_dir().then_some(p)
 }
 
 #[cfg(not(windows))]
@@ -216,7 +230,8 @@ fn version_name(exe: &Path) -> Option<String> {
     if size == 0 {
         return None;
     }
-    let mut buf = vec![0u8; size as usize];
+    // u16 storage keeps the block 2-byte aligned for the UTF-16 reads below.
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr().cast()) } == 0 {
         return None;
     }
@@ -345,6 +360,24 @@ mod tests {
         let (t, cat) = fixture();
         let exe = t.path().join("SteamLib/steamapps/common/ULTRAKILL/ULTRAKILL.exe");
         assert_eq!(classify(&cat, &exe, None), ExeKind::Game("ULTRAKILL".to_string()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_name_reads_a_real_exe() {
+        let cmd = Path::new("C:\\Windows\\System32\\cmd.exe");
+        let n = version_name(cmd).expect("cmd.exe has version info");
+        assert!(!n.trim().is_empty());
+        assert_eq!(classify(&Catalog::default(), cmd, None), ExeKind::Game(n));
+    }
+
+    #[test]
+    fn bom_prefixed_files_are_read() {
+        let t = tempfile::tempdir().unwrap();
+        let epic = t.path().join("M");
+        fs::create_dir_all(&epic).unwrap();
+        fs::write(epic.join("b.item"), "\u{feff}{\"DisplayName\":\"Halo\",\"InstallLocation\":\"D:\\\\Halo\"}").unwrap();
+        assert_eq!(Catalog::from_roots(&[], &epic).names(), vec!["Halo"]);
     }
 
     #[test]
