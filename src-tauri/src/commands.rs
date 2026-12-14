@@ -165,6 +165,8 @@ impl GameResolver {
                     .entry(format!("{}|{dir}", clip.folder.to_lowercase()))
                     .or_insert_with(|| library::folder_game(path, &clip.folder, known))
                     .clone()
+                    // A known name in the path wins; else a folder the clip is named after.
+                    .or_else(|| library::named_folder_game(path, &clip.folder))
             }
         };
         let (game, source) = library::resolve(tag, folder);

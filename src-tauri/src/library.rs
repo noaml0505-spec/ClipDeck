@@ -55,6 +55,22 @@ pub fn folder_game(clip_path: &Path, root: &str, known: &[String]) -> Option<Str
     dirs[root.len()..].iter().rev().find_map(|d| crate::gamenames::match_known(&d.as_os_str().to_string_lossy(), known))
 }
 
+/// The clip's own folder (below `root`) when the clip's file name starts with that folder's
+/// name and a space, as recorders that sort by game name them ("Valorant\Valorant 2025.06.29 -
+/// ….mp4"). Case is ignored; the folder's spelling is returned.
+pub fn named_folder_game(clip_path: &Path, root: &str) -> Option<String> {
+    let dir = clip_path.parent()?;
+    let lower = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (dir_l, root_l) = (lower(dir), lower(Path::new(root)));
+    if !dir_l.starts_with(&format!("{root_l}\\")) {
+        return None;
+    }
+    let folder = dir.file_name()?.to_string_lossy().to_string();
+    let stem = clip_path.file_stem()?.to_string_lossy().to_lowercase();
+    let rest = stem.strip_prefix(&folder.to_lowercase())?;
+    rest.starts_with(' ').then_some(folder)
+}
+
 /// A clip's game and its source: stored tag (manual or detected) over folder over nothing.
 pub fn resolve(tag: Option<&crate::tags::Tag>, folder: Option<String>) -> (Option<String>, GameSource) {
     use crate::tags::Source;
@@ -460,6 +476,20 @@ mod tests {
         let known = vec!["Fortnite".to_string()];
         assert_eq!(folder_game(Path::new("C:\\Clips\\Old stuff\\a.mp4"), "C:\\Clips", &known), None);
         assert_eq!(folder_game(Path::new("C:\\Clips\\a.mp4"), "C:\\Clips", &known), None);
+    }
+
+    #[test]
+    fn named_folder_game_when_the_clip_name_starts_with_its_folder() {
+        let g = |p: &str| named_folder_game(Path::new(p), "C:\\Clips");
+        assert_eq!(g("C:\\Clips\\NVIDIA\\Valorant\\Valorant 2025.06.29 - 15.50.41.06.DVR.mp4"), Some("Valorant".to_string()));
+        assert_eq!(g("C:\\Clips\\Counter-strike 2\\counter-strike 2 2025.11.21.mp4"), Some("Counter-strike 2".to_string()), "case is ignored, the folder's spelling is kept");
+        // A folder the clip name doesn't start with, or only starts with mid-word, is not an app.
+        assert_eq!(g("C:\\Clips\\Favorites\\Valorant 2025.mp4"), None);
+        assert_eq!(g("C:\\Clips\\Val\\Valorant 2025.mp4"), None);
+        assert_eq!(g("C:\\Clips\\Exports\\Exports.mp4"), None, "the name must go on past the folder's");
+        // The root itself is never an app folder, nor a path outside it.
+        assert_eq!(named_folder_game(Path::new("C:\\Valorant\\Valorant 1.mp4"), "C:\\Valorant"), None);
+        assert_eq!(g("D:\\Valorant\\Valorant 1.mp4"), None);
     }
 
     #[test]
@@ -893,5 +923,21 @@ mod in_folders_tests {
         assert!(!in_folders(Path::new(r"C:\ClipsOther\sub\a.mp4"), &folders));
         assert!(!in_folders(Path::new(r"C:\Windows\a.mp4"), &folders));
         assert!(!in_folders(Path::new(r"C:\Clips\a.mp4"), &[]));
+    }
+}
+
+#[cfg(test)]
+mod real_folder_apps {
+    /// Manual check on a real library: CLIPDECK_CLOUD_DIR=<folder>. Reads names only.
+    #[test]
+    #[ignore]
+    fn real_named_folder_apps() {
+        let Ok(dir) = std::env::var("CLIPDECK_CLOUD_DIR") else { return };
+        let mut apps: std::collections::BTreeMap<String, usize> = Default::default();
+        let files = super::collect_mp4s(std::slice::from_ref(&dir));
+        for (_, p, _) in &files {
+            *apps.entry(super::named_folder_game(p, &dir).unwrap_or_else(|| "(none)".into())).or_default() += 1;
+        }
+        eprintln!("{} clips: {:?}", files.len(), apps);
     }
 }
