@@ -549,6 +549,14 @@ pub async fn hydrate(app: AppHandle, path: String) -> Result<ClipInfo, String> {
         let result = (|| {
             let was_cloud = library::is_cloud_only(library::file_attrs(&std::fs::metadata(&p).map_err(|e| e.to_string())?));
             if was_cloud {
+                // Remembered before reading, so a download that is cancelled, fails or is cut
+                // short by quitting is still returned to the cloud later. Hydrating doesn't
+                // change the size or modified time.
+                let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+                let mut h = state.hydrated.lock().unwrap();
+                h.upsert(crate::cloud::Entry { path: path.clone(), size: meta.len(), modified_ms: library::modified_ms(&meta), last_used_ms: crate::cloud::now_ms() });
+                let _ = h.save(&hydrated_path(&state));
+                drop(h);
                 let mut last = Instant::now() - Duration::from_secs(1);
                 crate::cloud::read_through(&p, &cancel, |done, total| {
                     if done == total || last.elapsed() >= Duration::from_millis(100) {
@@ -563,11 +571,6 @@ pub async fn hydrate(app: AppHandle, path: String) -> Result<ClipInfo, String> {
             let ck = library::cache_key(&path, size, mtime);
             let info = state.cache.probe_once(&ck, || crate::probe::probe(&p))?;
             let _ = state.cache.index.lock().unwrap().save(&state.cache_dir.join("index.json"));
-            if was_cloud {
-                let mut h = state.hydrated.lock().unwrap();
-                h.upsert(crate::cloud::Entry { path: path.clone(), size, modified_ms: mtime, last_used_ms: crate::cloud::now_ms() });
-                let _ = h.save(&hydrated_path(&state));
-            }
             let folders = state.settings.lock().unwrap().folders.clone();
             let root = folders.iter().find(|f| library::in_folders(&p, std::slice::from_ref(f))).cloned().unwrap_or_default();
             let mut clip = library::clip_info(root, &p, size, mtime, info);
@@ -618,18 +621,21 @@ fn return_one(app: &AppHandle) {
     let entries = state.hydrated.lock().unwrap().entries.clone();
     let now = crate::cloud::now_ms();
     for e in entries {
-        let in_use = state.in_use.lock().unwrap().contains(&e.path.to_lowercase());
+        let key = e.path.to_lowercase();
+        // Downloading counts as in use, so a download longer than the wait isn't cut short.
+        let in_use = state.in_use.lock().unwrap().contains(&key) || state.hydrating.lock().unwrap().contains_key(&key);
         let current = std::fs::metadata(&e.path).ok().map(|m| (m.len(), library::modified_ms(&m), library::file_attrs(&m)));
         let verdict = eligible(&e, now, in_use, current);
         if verdict == Verdict::Wait {
             continue;
         }
-        // A failed free keeps the entry, to try again next minute.
-        if verdict == Verdict::Free && crate::cloud::free(Path::new(&e.path)).is_err() {
-            return;
-        }
         let mut h = state.hydrated.lock().unwrap();
-        h.remove(&e.path);
+        // A failed free keeps the entry, at the back, so it doesn't hold up the others.
+        if verdict == Verdict::Free && crate::cloud::free(Path::new(&e.path)).is_err() {
+            h.move_to_back(&e.path);
+        } else {
+            h.remove(&e.path);
+        }
         let _ = h.save(&hydrated_path(&state));
         return;
     }

@@ -73,6 +73,14 @@ impl Hydrated {
         self.entries.retain(|x| !x.path.eq_ignore_ascii_case(path));
     }
 
+    /// Moves the entry for `path` to the end, so one that can't be freed doesn't hold up the rest.
+    pub fn move_to_back(&mut self, path: &str) {
+        if let Some(i) = self.entries.iter().position(|x| x.path.eq_ignore_ascii_case(path)) {
+            let e = self.entries.remove(i);
+            self.entries.push(e);
+        }
+    }
+
     pub fn get_mut(&mut self, path: &str) -> Option<&mut Entry> {
         self.entries.iter_mut().find(|x| x.path.eq_ignore_ascii_case(path))
     }
@@ -89,8 +97,7 @@ pub enum Verdict {
     Wait,
     /// Return it to the cloud now.
     Free,
-    /// Forget it without touching the file: gone, changed, pinned by the user, or already
-    /// back in the cloud.
+    /// Forget it without touching the file: gone, changed, or pinned by the user.
     Drop,
 }
 
@@ -98,7 +105,8 @@ pub enum Verdict {
 /// if it is gone.
 pub fn eligible(e: &Entry, now_ms: i64, in_use: bool, current: Option<(u64, i64, u32)>) -> Verdict {
     let Some((size, mtime, attrs)) = current else { return Verdict::Drop };
-    if size != e.size || mtime != e.modified_ms || attrs & PINNED != 0 || crate::library::is_cloud_only(attrs) {
+    // Still online-only is not dropped: a cancelled download can leave part of it on disk.
+    if size != e.size || mtime != e.modified_ms || attrs & PINNED != 0 {
         return Verdict::Drop;
     }
     if in_use || now_ms - e.last_used_ms < FREE_AFTER_MS {
@@ -210,10 +218,13 @@ mod tests {
     }
 
     #[test]
-    fn eligible_drops_missing_or_already_cloud() {
+    fn eligible_drops_missing_but_frees_partly_downloaded() {
         let e = entry("a", NOW - 60 * MIN);
         assert_eq!(eligible(&e, NOW, false, None), Verdict::Drop);
-        assert_eq!(eligible(&e, NOW, false, Some((10, 5, 0x400000))), Verdict::Drop);
+        // A cancelled download may leave part of the file on disk while it still reads as
+        // online-only: marking it unpinned again lets the provider drop that part.
+        assert_eq!(eligible(&e, NOW, false, Some((10, 5, 0x400000))), Verdict::Free);
+        assert_eq!(eligible(&entry("a", NOW - MIN), NOW, false, Some((10, 5, 0x400000))), Verdict::Wait);
     }
 
     #[cfg(windows)]
@@ -228,6 +239,18 @@ mod tests {
         let a = std::fs::metadata(&p).unwrap().file_attributes();
         assert_eq!(a & 0x100000, 0x100000);
         assert_eq!(a & 0x80000, 0);
+    }
+
+    #[test]
+    fn move_to_back_lets_the_next_entry_go_first() {
+        let mut h = Hydrated::default();
+        h.upsert(entry("C:\\c\\a.mp4", 1));
+        h.upsert(entry("C:\\c\\b.mp4", 2));
+        h.move_to_back("c:\\C\\A.mp4");
+        let order: Vec<_> = h.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(order, ["C:\\c\\b.mp4", "C:\\c\\a.mp4"]);
+        h.move_to_back("C:\\c\\missing.mp4");
+        assert_eq!(h.entries.len(), 2);
     }
 
     #[test]
