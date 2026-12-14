@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { dayLabel, formatTime } from './format';
+import { describe, expect, it, test } from 'vitest';
+import { dayLabel, formatTime, monthLabel } from './format';
 
 describe('formatTime', () => {
   it('formats m:ss', () => {
@@ -19,4 +19,9 @@ describe('dayLabel', () => {
     expect(dayLabel(new Date(2026, 11, 5).getTime(), now)).toBe('Sat, Dec 5');
     expect(dayLabel(new Date(2025, 0, 2).getTime(), now)).toBe('Thu, Jan 2, 2025');
   });
+});
+
+test('monthLabel names month and year', () => {
+  expect(monthLabel(new Date(2026, 11, 14).getTime())).toBe('December 2026');
+  expect(monthLabel(new Date(2025, 0, 1).getTime())).toBe('January 2025');
 });

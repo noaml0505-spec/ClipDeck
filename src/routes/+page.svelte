@@ -31,8 +31,11 @@
   let favoritesOnly = $state(false);
   let gameFilter = $state<string | null>(null);
   const GROUP_KEY = 'clipdeck.groupBy';
-  let groupBy = $state<'day' | 'game'>(localStorage.getItem(GROUP_KEY) === 'game' ? 'game' : 'day');
-  function setGroupBy(g: 'day' | 'game') {
+  type GroupBy = 'day' | 'month' | 'game';
+  const GROUPS: GroupBy[] = ['day', 'month', 'game'];
+  const storedGroup = localStorage.getItem(GROUP_KEY) as GroupBy | null;
+  let groupBy = $state<GroupBy>(storedGroup && GROUPS.includes(storedGroup) ? storedGroup : 'day');
+  function setGroupBy(g: GroupBy) {
     groupBy = g;
     localStorage.setItem(GROUP_KEY, g);
   }
@@ -95,12 +98,13 @@
   }
 
   // Segmented controls: the glass thumb slides like a liquid, stretching mid-way and settling with
-  // a small overshoot. Its resting place still comes from the `.right` class.
-  function liquid(seg: HTMLElement, right: boolean) {
-    let last = right;
+  // a small overshoot. Its resting place comes from the `--i` position (0, 1, 2…).
+  function liquid(seg: HTMLElement, pos: number) {
+    let last = pos;
     return {
-      update(next: boolean) {
+      update(next: number) {
         if (next === last) return;
+        const prev = last;
         last = next;
         const thumb = seg.querySelector<HTMLElement>('.seg-thumb');
         if (!thumb) return;
@@ -109,7 +113,7 @@
           return;
         }
         const w = thumb.offsetWidth;
-        const from = next ? 0 : w, to = next ? w : 0, dir = Math.sign(to - from);
+        const from = prev * w, to = next * w, dir = Math.sign(to - from);
         thumb.animate([
           { transform: `translateX(${from}px) scale(1, 1)` },
           { transform: `translateX(${from + (to - from) * 0.5}px) scale(1.3, 0.86)`, offset: 0.42 },
@@ -378,7 +382,7 @@
         <button class="clear" aria-label="Clear search" title="Clear search" onclick={clearSearch} transition:pop={{ y: 0, from: 0.2, spring: true }}><span class="x">✕</span></button>
       {/if}
     </label>
-    <div class="seg amber" class:right={favoritesOnly} role="radiogroup" aria-label="Show" use:liquid={favoritesOnly}>
+    <div class="seg amber" class:right={favoritesOnly} style:--i={favoritesOnly ? 1 : 0} role="radiogroup" aria-label="Show" use:liquid={favoritesOnly ? 1 : 0}>
       <span class="seg-thumb"></span>
       <button role="radio" aria-checked={!favoritesOnly} class="b-all" class:active={!favoritesOnly} onclick={() => (favoritesOnly = false)}><span class="lbl">All</span></button>
       <button role="radio" aria-checked={favoritesOnly} class="b-fav" class:active={favoritesOnly} title="Show favorites only"
@@ -388,11 +392,15 @@
         <span class="lbl">Favorites</span>
       </button>
     </div>
-    <div class="seg" class:right={groupBy === 'game'} role="radiogroup" aria-label="Group by" use:liquid={groupBy === 'game'}>
+    <div class="seg" style:--n={3} style:--i={GROUPS.indexOf(groupBy)} role="radiogroup" aria-label="Group by" use:liquid={GROUPS.indexOf(groupBy)}>
       <span class="seg-thumb"></span>
       <button role="radio" aria-checked={groupBy === 'day'} class="b-day" class:active={groupBy === 'day'} title="Group by day" onclick={() => setGroupBy('day')}>
         <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5.5" width="15" height="14" rx="2" /><path d="M4.5 10h15M9 3.5v4M15 3.5v4" /></svg>
         <span class="lbl">Day</span>
+      </button>
+      <button role="radio" aria-checked={groupBy === 'month'} class="b-month" class:active={groupBy === 'month'} title="Group by month" onclick={() => setGroupBy('month')}>
+        <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5.5" width="15" height="14" rx="2" /><path d="M4.5 10h15M9 3.5v4M15 3.5v4M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01" /></svg>
+        <span class="lbl">Month</span>
       </button>
       <button role="radio" aria-checked={groupBy === 'game'} class="b-game" class:active={groupBy === 'game'} title="Group by game" onclick={() => setGroupBy('game')}>
         <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8.5h10a4 4 0 0 1 3.9 4.8l-.8 3.6a2.3 2.3 0 0 1-4 .9L14.5 16h-5l-1.6 1.8a2.3 2.3 0 0 1-4-.9l-.8-3.6A4 4 0 0 1 7 8.5z" /><path d="M8 11.5v3M6.5 13h3M15.5 12h.01M17.5 14h.01" /></svg>
@@ -586,7 +594,7 @@
   .seg {
     position: relative;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(var(--n, 2), 1fr);
     padding: 3px;
     border-radius: 999px;
     background: var(--glass-fill);
@@ -598,13 +606,13 @@
     top: 3px;
     bottom: 3px;
     left: 3px;
-    width: calc(50% - 3px);
+    width: calc((100% - 6px) / var(--n, 2));
+    transform: translateX(calc(var(--i, 0) * 100%));
     border-radius: 999px;
     background: var(--surface-2);
     box-shadow: 0 0 0 1px var(--line), 0 2px 6px rgb(0 0 0 / 0.3);
     transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur);
   }
-  .seg.right .seg-thumb { transform: translateX(100%); }
   .seg.amber.right .seg-thumb { background: rgb(245 180 60 / 0.16); box-shadow: 0 0 0 1px rgb(245 180 60 / 0.45); }
   .seg button {
     position: relative;
@@ -629,7 +637,7 @@
   /* All squashes; the star twirls; the calendar flips its page; the controller tilts. */
   .b-all:hover .lbl { animation: mv-squash 460ms var(--ease-out); }
   .b-fav:hover .fav-icon { animation: mv-twirl 560ms var(--ease-spring); }
-  .b-day:hover .seg-ico { animation: mv-cal-flip 420ms var(--ease-out); transform-origin: 50% 20%; }
+  .b-day:hover .seg-ico, .b-month:hover .seg-ico { animation: mv-cal-flip 420ms var(--ease-out); transform-origin: 50% 20%; }
   .b-game:hover .seg-ico { animation: mv-tilt 520ms var(--ease-out); }
   /* Favorites result: the star fills, pops and throws a few sparks once the thumb has arrived. */
   .fav-icon { position: relative; line-height: 0; }

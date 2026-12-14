@@ -17,6 +17,11 @@ export function dayLabel(ms: number, now = new Date()): string {
   return d.toLocaleDateString('en-US', opts);
 }
 
+/** Section label in Month grouping: "December 2026" (year always shown). */
+export function monthLabel(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
 /** Clock time for a card: "22:58" */
 export function clockTime(ms: number): string {
   return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

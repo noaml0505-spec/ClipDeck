@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ClipInfo } from '$lib/api';
-  import { dayLabel } from '$lib/format';
+  import { dayLabel, monthLabel } from '$lib/format';
   import { groupByGame } from '$lib/games';
   import { flip } from 'svelte/animate';
   import { untrack } from 'svelte';
@@ -12,7 +12,7 @@
   let { clips, groupBy = 'day', favorites, selected, onopen, oncontext, onfavorite }: {
     /** Newest first; in Game grouping already in `groupByGame` order. */
     clips: ClipInfo[];
-    groupBy?: 'day' | 'game';
+    groupBy?: 'day' | 'month' | 'game';
     favorites: Set<string>;
     /** Paths of the multi-selected clips. */
     selected: Set<string>;
@@ -100,9 +100,10 @@
       for (const g of groupByGame(clips)) out.push({ key: g.key, label: g.label, items: g.items.map((clip) => ({ clip, index: index.get(clip)! })) });
       return out;
     }
+    const by = groupBy === 'month' ? monthLabel : dayLabel;
     clips.forEach((clip, index) => {
-      const label = dayLabel(clip.modifiedMs);
-      if (out.at(-1)?.label !== label) out.push({ key: `day:${label}`, label, items: [] });
+      const label = by(clip.modifiedMs);
+      if (out.at(-1)?.label !== label) out.push({ key: `${groupBy}:${label}`, label, items: [] });
       out.at(-1)!.items.push({ clip, index });
     });
     return out;
