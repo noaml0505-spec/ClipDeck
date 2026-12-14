@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod clipboard;
+pub mod cloud;
 pub mod commands;
 pub mod edit;
 pub mod files;
@@ -176,7 +177,9 @@ pub fn run() {
             commands::missing_folders,
             commands::check_update,
             commands::check_update_verbose,
-            commands::install_update
+            commands::install_update,
+            commands::hydrate,
+            commands::cancel_hydrate
         ])
         .build(tauri::generate_context!())
         .expect("error while running ClipDeck");

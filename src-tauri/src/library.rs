@@ -117,7 +117,7 @@ impl ProbeCache {
     /// The probe for `key`, running `probe` only if no scan has it yet. If another scan is
     /// probing the same file, this waits for that result instead of probing it again (when that
     /// probe fails, this one tries itself). A successful probe is cached before it is shared.
-    fn probe_once(&self, key: &str, probe: impl FnOnce() -> Result<ProbeInfo, String>) -> Result<ProbeInfo, String> {
+    pub(crate) fn probe_once(&self, key: &str, probe: impl FnOnce() -> Result<ProbeInfo, String>) -> Result<ProbeInfo, String> {
         let mut probing = self.probing.lock().unwrap();
         loop {
             if let Some(info) = self.index.lock().unwrap().entries.get(key) {
@@ -150,7 +150,7 @@ pub fn cache_key(path: &str, size: u64, modified_ms: i64) -> String {
     sha1_smol::Sha1::from(format!("{}|{size}|{modified_ms}", path.to_lowercase())).digest().to_string()
 }
 
-fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+pub fn modified_ms(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -256,7 +256,7 @@ struct Unknown {
     mtime: i64,
 }
 
-fn clip_info(folder: String, path: &Path, size: u64, mtime: i64, info: ProbeInfo) -> ClipInfo {
+pub fn clip_info(folder: String, path: &Path, size: u64, mtime: i64, info: ProbeInfo) -> ClipInfo {
     ClipInfo {
         name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
         folder,

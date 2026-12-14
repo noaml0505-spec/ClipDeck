@@ -11,6 +11,7 @@ use crate::watcher::{self, WatchHandle};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -33,6 +34,16 @@ pub struct AppState {
     recent: Mutex<RecentWrites>,
     /// Steam/Epic catalog: loaded on first use, reloaded at most once per `CATALOG_MAX_AGE`.
     catalog: Mutex<Option<(Instant, Arc<Catalog>)>>,
+    /// Cloud clips being downloaded (lowercased path) and their cancel flags. Leaf lock.
+    hydrating: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Clips ClipDeck downloaded and will return to the cloud (hydrated.json). Leaf lock.
+    pub(crate) hydrated: Mutex<crate::cloud::Hydrated>,
+    /// Clips the player is showing right now (lowercased path). Leaf lock.
+    pub(crate) in_use: Mutex<std::collections::HashSet<String>>,
+}
+
+pub(crate) fn hydrated_path(state: &AppState) -> PathBuf {
+    state.cache_dir.join("hydrated.json")
 }
 
 /// How long a path ClipDeck wrote stays exempt from detection after the write finished.
@@ -241,6 +252,7 @@ pub fn setup(app: &AppHandle) {
             let _ = handle.emit("thumb-ready", ThumbReady { path, thumb });
         }),
     );
+    let hydrated = crate::cloud::Hydrated::load(&cache_dir.join("hydrated.json"));
     app.manage(AppState {
         settings: Mutex::new(settings::load(&settings::settings_path())),
         cache: library::ProbeCache::new(Index::load(&cache_dir.join("index.json"))),
@@ -251,6 +263,9 @@ pub fn setup(app: &AppHandle) {
         tags: Mutex::new(TagStore::load(&settings::games_path())),
         recent: Mutex::new(RecentWrites::default()),
         catalog: Mutex::new(None),
+        hydrating: Mutex::new(HashMap::new()),
+        hydrated: Mutex::new(hydrated),
+        in_use: Mutex::new(Default::default()),
     });
     allow_assets(app);
     restart_watcher(app);
@@ -501,6 +516,76 @@ fn progress_emitter(app: &AppHandle, path: &str) -> impl Fn(f64) {
     let (app, path) = (app.clone(), path.to_string());
     move |ratio| {
         let _ = app.emit("edit-progress", Progress { path: path.clone(), ratio });
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct HydrateProgress {
+    path: String,
+    done: u64,
+    total: u64,
+}
+
+/// Download a cloud-only clip (OneDrive "online-only") so it can play: reads it through, which
+/// makes the provider fetch it, emitting `hydrate-progress` at most every 100 ms (plus the last
+/// one). Then probes it (caching the probe, so it keeps its length and audio tracks once it is
+/// back in the cloud), and remembers it to return it to the cloud later. Returns the clip as
+/// it is now. A clip that was already on this PC is just returned and not remembered.
+#[tauri::command]
+pub async fn hydrate(app: AppHandle, path: String) -> Result<ClipInfo, String> {
+    blocking(move || {
+        let p = clip_path(&app, &path)?;
+        let state = app.state::<AppState>();
+        let key = path.to_lowercase();
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut busy = state.hydrating.lock().unwrap();
+            if busy.contains_key(&key) {
+                return Err("This clip is already downloading.".to_string());
+            }
+            busy.insert(key.clone(), cancel.clone());
+        }
+        let result = (|| {
+            let was_cloud = library::is_cloud_only(library::file_attrs(&std::fs::metadata(&p).map_err(|e| e.to_string())?));
+            if was_cloud {
+                let mut last = Instant::now() - Duration::from_secs(1);
+                crate::cloud::read_through(&p, &cancel, |done, total| {
+                    if done == total || last.elapsed() >= Duration::from_millis(100) {
+                        last = Instant::now();
+                        let _ = app.emit("hydrate-progress", HydrateProgress { path: path.clone(), done, total });
+                    }
+                })
+                .map_err(|e| if e == "cancelled" { e } else { format!("Couldn't download the clip: {e}") })?;
+            }
+            let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+            let (size, mtime) = (meta.len(), library::modified_ms(&meta));
+            let ck = library::cache_key(&path, size, mtime);
+            let info = state.cache.probe_once(&ck, || crate::probe::probe(&p))?;
+            let _ = state.cache.index.lock().unwrap().save(&state.cache_dir.join("index.json"));
+            if was_cloud {
+                let mut h = state.hydrated.lock().unwrap();
+                h.upsert(crate::cloud::Entry { path: path.clone(), size, modified_ms: mtime, last_used_ms: crate::cloud::now_ms() });
+                let _ = h.save(&hydrated_path(&state));
+            }
+            let folders = state.settings.lock().unwrap().folders.clone();
+            let root = folders.iter().find(|f| library::in_folders(&p, std::slice::from_ref(f))).cloned().unwrap_or_default();
+            let mut clip = library::clip_info(root, &p, size, mtime, info);
+            clip.cloud = library::is_cloud_only(library::file_attrs(&meta));
+            clip.thumb = state.thumbs.existing(&clip);
+            GameResolver::new(&state).apply(&mut clip);
+            Ok(clip)
+        })();
+        state.hydrating.lock().unwrap().remove(&key);
+        result
+    })
+    .await?
+}
+
+/// Stop downloading `path` (no-op if it isn't downloading).
+#[tauri::command]
+pub fn cancel_hydrate(state: tauri::State<'_, AppState>, path: String) {
+    if let Some(flag) = state.hydrating.lock().unwrap().get(&path.to_lowercase()) {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

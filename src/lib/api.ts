@@ -80,3 +80,9 @@ export async function pickFolder(): Promise<string | null> {
 
 /** URL the webview can load a local file from (asset protocol, supports range requests). */
 export const assetUrl = (path: string) => convertFileSrc(path);
+
+/** Download a cloud-only clip so it can play; resolves with the clip as it is now. */
+export const hydrate = (path: string) => invoke<ClipInfo>('hydrate', { path });
+export const cancelHydrate = (path: string) => invoke<void>('cancel_hydrate', { path });
+export const onHydrateProgress = (cb: (p: { path: string; done: number; total: number }) => void): Promise<UnlistenFn> =>
+  listen<{ path: string; done: number; total: number }>('hydrate-progress', (e) => cb(e.payload));
