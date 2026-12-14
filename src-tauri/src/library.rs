@@ -281,7 +281,7 @@ fn reparse_tag(_path: &Path) -> Option<u32> {
 }
 
 pub fn scan(folders: &[String], cache: &ProbeCache, on_partial: impl FnMut(&[ClipInfo])) -> Vec<ClipInfo> {
-    scan_full(folders, cache, crate::probe::probe, crate::shell::cloud_probe, |_, m| file_attrs(m), on_partial)
+    scan_with(folders, cache, crate::probe::probe, on_partial)
 }
 
 /// Partial lists are only worth sending for a big batch of new files (not each new replay).

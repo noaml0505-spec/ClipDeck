@@ -1,16 +1,10 @@
-//! What Windows itself knows about a cloud-only clip, without downloading it: the thumbnail
-//! Explorer shows (supplied by the cloud provider, e.g. OneDrive) and the length.
-use crate::probe::ProbeInfo;
+//! The thumbnail Windows shows in Explorer for a cloud-only clip, supplied by the cloud
+//! provider (e.g. OneDrive) without downloading the clip.
 use std::path::Path;
 
 /// The error `thumbnail_webp` gives while Windows is still fetching the thumbnail from the
 /// cloud provider (`WTS_E_EXTRACTIONPENDING`): asking again a moment later gets it.
 pub const PENDING: &str = "pending";
-
-/// Length from Windows' fast properties; 0 when Windows doesn't know it without downloading.
-pub fn cloud_probe(path: &Path) -> ProbeInfo {
-    ProbeInfo { duration: imp::duration(path).unwrap_or(0.0), audio_tracks: 0, has_video: true }
-}
 
 /// The thumbnail Explorer shows for `src`, as a 480-wide WebP at `out` (atomic, like
 /// `thumbs::generate`). Never reads `src`'s data: only the shell's thumbnail-only path is asked.
@@ -52,12 +46,9 @@ mod imp {
         DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         HGDIOBJ,
     };
-    use windows::Win32::Storage::EnhancedStorage::PKEY_Media_Duration;
-    use windows::Win32::System::Com::StructuredStorage::PropVariantToUInt64;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, GPS_FASTPROPERTIESONLY};
     use windows::Win32::UI::Shell::{
-        IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
     };
 
     /// COM for this call on this thread; uninitialised on drop only if this call initialised it.
@@ -77,18 +68,6 @@ mod imp {
 
     fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain(Some(0)).collect()
-    }
-
-    pub fn duration(path: &Path) -> Option<f64> {
-        let _com = Com::init();
-        let w = wide(path);
-        unsafe {
-            let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
-            let store: IPropertyStore = item.GetPropertyStore(GPS_FASTPROPERTIESONLY).ok()?;
-            let v = store.GetValue(&PKEY_Media_Duration).ok()?;
-            let ticks = PropVariantToUInt64(&v).ok()?; // 100 ns units
-            (ticks > 0).then(|| ticks as f64 / 10_000_000.0)
-        }
     }
 
     pub fn thumbnail_bmp(path: &Path, size: i32, out: &Path) -> Result<(), String> {
@@ -136,9 +115,6 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use std::path::Path;
-    pub fn duration(_: &Path) -> Option<f64> {
-        None
-    }
     pub fn thumbnail_bmp(_: &Path, _: i32, _: &Path) -> Result<(), String> {
         Err("no shell thumbnails on this platform".into())
     }
@@ -162,12 +138,6 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "webp,480");
-    }
-
-    #[test]
-    fn cloud_probe_on_missing_file_is_zero() {
-        let info = cloud_probe(Path::new("Z:\\nope\\missing.mp4"));
-        assert_eq!((info.duration, info.audio_tracks, info.has_video), (0.0, 0, true));
     }
 
     #[test]
@@ -196,9 +166,6 @@ mod shell_tests {
         let out = d.path().join("t.webp");
         thumbnail_webp(&clip, &out).unwrap();
         assert!(out.metadata().unwrap().len() > 0);
-        // Fast properties of a local file carry no length (that needs the slow handler, which
-        // would read the file); for cloud placeholders the provider may supply it.
-        let _ = cloud_probe(&clip);
     }
 }
 
@@ -215,19 +182,19 @@ mod real_cloud {
         let files = collect_mp4s(&[dir]);
         let cloud: Vec<_> = files.iter().filter(|(_, _, m)| is_cloud_only(file_attrs(m))).collect();
         eprintln!("found {} clips, {} cloud-only", files.len(), cloud.len());
-        let (_, path, _) = cloud.first().expect("no cloud-only clip");
+        let pick = std::env::var("CLIPDECK_CLOUD_PICK").ok().and_then(|s| s.parse().ok()).unwrap_or(0usize);
+        let (_, path, _) = cloud.get(pick).expect("no cloud-only clip");
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("t.webp");
         let mut r = thumbnail_webp(path, &out);
-        for i in 0..8 {
+        for i in 0..40 {
             if r.is_ok() { break }
             eprintln!("try {i}: {r:?}");
             std::thread::sleep(std::time::Duration::from_millis(1500));
             r = thumbnail_webp(path, &out);
         }
-        let info = cloud_probe(path);
         let still = is_cloud_only(file_attrs(&std::fs::metadata(path).unwrap()));
-        eprintln!("{}: thumb {:?} ({} bytes), duration {}, still cloud-only {}", path.display(), r, out.metadata().map_or(0, |m| m.len()), info.duration, still);
+        eprintln!("{}: thumb {:?} ({} bytes), still cloud-only {}", path.display(), r, out.metadata().map_or(0, |m| m.len()), still);
         assert!(still, "asking for the thumbnail downloaded the clip");
     }
 }
