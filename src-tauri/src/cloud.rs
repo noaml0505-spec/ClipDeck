@@ -236,3 +236,33 @@ mod tests {
         assert!(Hydrated::load(&d.path().join("nope.json")).entries.is_empty());
     }
 }
+
+/// Manual check on one real OneDrive online-only clip:
+/// `CLIPDECK_CLOUD_FILE=<clip> cargo test -- --ignored real_cloud_roundtrip --nocapture`.
+#[cfg(all(test, windows))]
+mod real_cloud {
+    use super::*;
+    use crate::library::{file_attrs, is_cloud_only};
+
+    #[test]
+    #[ignore]
+    fn real_cloud_roundtrip() {
+        let Ok(p) = std::env::var("CLIPDECK_CLOUD_FILE") else { return };
+        let p = Path::new(&p);
+        let attrs = || file_attrs(&std::fs::metadata(p).unwrap());
+        assert!(is_cloud_only(attrs()), "pick an online-only clip");
+        let mut steps = 0;
+        read_through(p, &AtomicBool::new(false), |_, _| steps += 1).unwrap();
+        eprintln!("downloaded: {steps} progress events, attrs now {:#x}", attrs());
+        assert!(!is_cloud_only(attrs()));
+        let info = crate::probe::probe(p).unwrap();
+        eprintln!("probe after download: {:.1}s, {} audio tracks", info.duration, info.audio_tracks);
+        free(p).unwrap();
+        let start = std::time::Instant::now();
+        while !is_cloud_only(attrs()) && start.elapsed() < std::time::Duration::from_secs(90) {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        eprintln!("after free: attrs {:#x} in {:.1}s", attrs(), start.elapsed().as_secs_f32());
+        assert!(is_cloud_only(attrs()), "OneDrive did not free it");
+    }
+}
