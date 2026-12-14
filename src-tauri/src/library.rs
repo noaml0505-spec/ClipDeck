@@ -180,7 +180,7 @@ pub fn collect_mp4s(folders: &[String]) -> Vec<(String, PathBuf, std::fs::Metada
                 let path = entry.path();
                 if ft.is_dir() {
                     let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-                    if skip_dir_attrs(&meta) {
+                    if skip_dir_attrs(&path, &meta) {
                         continue;
                     }
                     stack.push(path);
@@ -221,15 +221,63 @@ pub fn file_attrs(_meta: &std::fs::Metadata) -> u32 {
     0
 }
 
-/// Hidden and system dirs are skipped, and so are reparse points (junctions, symlinks), except
-/// cloud-file placeholder dirs (OneDrive folders), which are walked.
-fn skip_dir_bits(attrs: u32) -> bool {
-    let cloud = attrs & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE) != 0;
-    attrs & (HIDDEN | SYSTEM) != 0 || (attrs & REPARSE_POINT != 0 && !cloud)
+/// Whether a reparse tag is one of the cloud-files tags (`IO_REPARSE_TAG_CLOUD`..`_F`), which
+/// every OneDrive file and folder carries.
+pub fn is_cloud_tag(tag: u32) -> bool {
+    tag & 0xFFFF_0FFF == 0x9000_001A
 }
 
-fn skip_dir_attrs(meta: &std::fs::Metadata) -> bool {
-    skip_dir_bits(file_attrs(meta))
+/// Hidden and system dirs are skipped, and so are reparse points (junctions, symlinks), except
+/// cloud-file placeholder dirs (OneDrive folders), which are walked. `tag` reads the reparse
+/// tag; it is only asked for a reparse point without a recall bit.
+fn skip_dir_bits(attrs: u32, tag: impl FnOnce() -> Option<u32>) -> bool {
+    if attrs & (HIDDEN | SYSTEM) != 0 {
+        return true;
+    }
+    if attrs & REPARSE_POINT == 0 || attrs & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE) != 0 {
+        return false;
+    }
+    !tag().is_some_and(is_cloud_tag)
+}
+
+fn skip_dir_attrs(path: &Path, meta: &std::fs::Metadata) -> bool {
+    skip_dir_bits(file_attrs(meta), || reparse_tag(path))
+}
+
+/// The reparse tag of `path` itself (not following it). Opening a folder's handle this way
+/// reads no file data, so nothing downloads.
+#[cfg(windows)]
+fn reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let h = CreateFileW(
+            w.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        );
+        if h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut info: FILE_ATTRIBUTE_TAG_INFO = std::mem::zeroed();
+        let ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(), size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32);
+        CloseHandle(h);
+        (ok != 0).then_some(info.ReparseTag)
+    }
+}
+
+#[cfg(not(windows))]
+fn reparse_tag(_path: &Path) -> Option<u32> {
+    None
 }
 
 pub fn scan(folders: &[String], cache: &ProbeCache, on_partial: impl FnMut(&[ClipInfo])) -> Vec<ClipInfo> {
@@ -584,12 +632,26 @@ mod tests {
 
     #[test]
     fn cloud_placeholder_dirs_are_walked() {
-        assert!(!skip_dir_bits(0x400 | 0x400000));
-        assert!(!skip_dir_bits(0x400 | 0x40000));
-        assert!(skip_dir_bits(0x400));
-        assert!(skip_dir_bits(0x2));
-        assert!(skip_dir_bits(0x4 | 0x400000));
-        assert!(!skip_dir_bits(0x10));
+        // A OneDrive folder: reparse point with the cloud tag, often with no recall bit at all.
+        assert!(!skip_dir_bits(0x100410, || Some(0x9000e01a)));
+        assert!(!skip_dir_bits(0x410, || Some(0x9000001a)));
+        assert!(!skip_dir_bits(0x400 | 0x400000, || None));
+        // Junctions and symlinks stay skipped.
+        assert!(skip_dir_bits(0x410, || Some(0xA0000003)));
+        assert!(skip_dir_bits(0x410, || Some(0xA000000C)));
+        assert!(skip_dir_bits(0x410, || None));
+        assert!(skip_dir_bits(0x2, || Some(0x9000001a)));
+        assert!(skip_dir_bits(0x4 | 0x400000, || None));
+        assert!(!skip_dir_bits(0x10, || panic!("tag read for a plain dir")));
+    }
+
+    #[test]
+    fn is_cloud_tag_matches_every_cloud_variant() {
+        assert!(is_cloud_tag(0x9000001a));
+        assert!(is_cloud_tag(0x9000e01a));
+        assert!(is_cloud_tag(0x9000f01a));
+        assert!(!is_cloud_tag(0xA0000003));
+        assert!(!is_cloud_tag(0x80000017));
     }
 
     fn is_newest_first(clips: &[ClipInfo]) -> bool {

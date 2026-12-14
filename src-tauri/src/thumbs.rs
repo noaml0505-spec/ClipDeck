@@ -35,8 +35,14 @@ type OnReady = dyn Fn(String, String) + Send + Sync;
 /// Writes the thumbnail of a cloud-only clip `src` to `out` without reading the clip's data.
 pub type CloudGen = dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync;
 
+/// How often a cloud thumbnail Windows is still fetching ("pending") is asked for again, and
+/// how long a worker waits before putting it back at the end of the queue.
+pub const PENDING_TRIES: u32 = 8;
+const PENDING_WAIT: std::time::Duration = std::time::Duration::from_millis(750);
+
 struct Shared {
-    queue: Mutex<(VecDeque<ClipInfo>, HashSet<String>)>,
+    /// Queued clips with how many times each was tried, and the keys queued or in progress.
+    queue: Mutex<(VecDeque<(ClipInfo, u32)>, HashSet<String>)>,
     wake: Condvar,
 }
 
@@ -62,7 +68,7 @@ impl ThumbQueue {
         for _ in 0..workers.max(1) {
             let (shared, on_ready, cache_dir, cloud_gen) = (shared.clone(), on_ready.clone(), cache_dir.clone(), cloud_gen.clone());
             std::thread::spawn(move || loop {
-                let clip = {
+                let (clip, tries) = {
                     let mut q = shared.queue.lock().unwrap();
                     loop {
                         if let Some(c) = q.0.pop_front() {
@@ -73,9 +79,27 @@ impl ThumbQueue {
                 };
                 let key = clip.key();
                 let out = thumb_path(&cache_dir, &key);
-                let make = || if clip.cloud { cloud_gen(Path::new(&clip.path), &out) } else { generate(Path::new(&clip.path), &out) };
-                if out.exists() || make().is_ok() {
-                    on_ready(clip.path.clone(), out.to_string_lossy().to_string());
+                let made = if out.exists() {
+                    Ok(())
+                } else if clip.cloud {
+                    cloud_gen(Path::new(&clip.path), &out)
+                } else {
+                    generate(Path::new(&clip.path), &out)
+                };
+                match made {
+                    Ok(()) => on_ready(clip.path.clone(), out.to_string_lossy().to_string()),
+                    // Windows is still fetching it from the cloud: ask again after the others.
+                    Err(e) if e == crate::shell::PENDING && tries + 1 < PENDING_TRIES => {
+                        std::thread::sleep(PENDING_WAIT);
+                        let mut q = shared.queue.lock().unwrap();
+                        if q.1.contains(&key) {
+                            q.0.push_back((clip, tries + 1));
+                            drop(q);
+                            shared.wake.notify_one();
+                        }
+                        continue;
+                    }
+                    Err(_) => {}
                 }
                 shared.queue.lock().unwrap().1.remove(&key);
             });
@@ -94,7 +118,7 @@ impl ThumbQueue {
         let mut q = self.shared.queue.lock().unwrap();
         for clip in clips {
             if self.existing(clip).is_none() && q.1.insert(clip.key()) {
-                q.0.push_back(clip.clone());
+                q.0.push_back((clip.clone(), 0));
             }
         }
         drop(q);
@@ -105,7 +129,7 @@ impl ThumbQueue {
     pub fn clear(&self) {
         let mut q = self.shared.queue.lock().unwrap();
         let (pending, keys) = &mut *q;
-        for clip in pending.drain(..) {
+        for (clip, _) in pending.drain(..) {
             keys.remove(&clip.key());
         }
     }
@@ -188,6 +212,59 @@ mod tests {
         want.sort();
         assert_eq!(ready, want);
         assert_eq!(*asked.lock().unwrap(), vec![cloud.clone()]);
+    }
+
+    fn cloud_clip(d: &Path) -> ClipInfo {
+        let p = d.join("cloud.mp4");
+        std::fs::write(&p, "online-only placeholder").unwrap();
+        let mut clips = crate::library::scan_with(&[d.to_string_lossy().to_string()], &crate::library::ProbeCache::default(), |_| {
+            Ok(crate::probe::ProbeInfo { duration: 1.0, audio_tracks: 1, has_video: true })
+        }, |_| {});
+        clips[0].cloud = true;
+        clips.remove(0)
+    }
+
+    #[test]
+    fn pending_cloud_thumbnail_is_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let clip = cloud_clip(d.path());
+        let calls = Arc::new(Mutex::new(0));
+        let calls2 = calls.clone();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let q = ThumbQueue::start_with(d.path().join("cache"), 1, Box::new(move |p, _| tx.lock().unwrap().send(p).unwrap()),
+            Box::new(move |_: &Path, out: &Path| {
+                let mut n = calls2.lock().unwrap();
+                *n += 1;
+                if *n < 3 {
+                    return Err(crate::shell::PENDING.to_string());
+                }
+                std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+                std::fs::write(out, b"webp").map_err(|e| e.to_string())
+            }));
+        q.enqueue(std::slice::from_ref(&clip));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), clip.path);
+        assert_eq!(*calls.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn always_pending_cloud_thumbnail_gives_up() {
+        let d = tempfile::tempdir().unwrap();
+        let clip = cloud_clip(d.path());
+        let calls = Arc::new(Mutex::new(0u32));
+        let calls2 = calls.clone();
+        let q = ThumbQueue::start_with(d.path().join("cache"), 1, Box::new(|_, _| panic!("no thumbnail expected")),
+            Box::new(move |_: &Path, _: &Path| {
+                *calls2.lock().unwrap() += 1;
+                Err(crate::shell::PENDING.to_string())
+            }));
+        q.enqueue(std::slice::from_ref(&clip));
+        let start = std::time::Instant::now();
+        while q.shared.queue.lock().unwrap().1.contains(&clip.key()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "never gave up");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(*calls.lock().unwrap(), PENDING_TRIES);
     }
 
     #[test]

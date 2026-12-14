@@ -3,6 +3,10 @@
 use crate::probe::ProbeInfo;
 use std::path::Path;
 
+/// The error `thumbnail_webp` gives while Windows is still fetching the thumbnail from the
+/// cloud provider (`WTS_E_EXTRACTIONPENDING`): asking again a moment later gets it.
+pub const PENDING: &str = "pending";
+
 /// Length from Windows' fast properties; 0 when Windows doesn't know it without downloading.
 pub fn cloud_probe(path: &Path) -> ProbeInfo {
     ProbeInfo { duration: imp::duration(path).unwrap_or(0.0), audio_tracks: 0, has_video: true }
@@ -94,7 +98,7 @@ mod imp {
             let item: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).map_err(|e| e.to_string())?;
             let hbm = item
                 .GetImage(SIZE { cx: size, cy: size }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
-                .map_err(|e| format!("no thumbnail: {e}"))?;
+                .map_err(|e| if e.code().0 as u32 == 0x8004_B205 { super::PENDING.to_string() } else { format!("no thumbnail: {e}") })?;
             let obj = HGDIOBJ(hbm.0);
             let result = (|| {
                 let mut bm = BITMAP::default();
@@ -195,5 +199,35 @@ mod shell_tests {
         // Fast properties of a local file carry no length (that needs the slow handler, which
         // would read the file); for cloud placeholders the provider may supply it.
         let _ = cloud_probe(&clip);
+    }
+}
+
+/// Manual check against a real OneDrive folder: `CLIPDECK_CLOUD_DIR=<folder> cargo test -- --ignored real_cloud`.
+#[cfg(all(test, windows))]
+mod real_cloud {
+    use super::*;
+    use crate::library::{collect_mp4s, file_attrs, is_cloud_only};
+
+    #[test]
+    #[ignore]
+    fn real_cloud_thumbnail_does_not_download() {
+        let Ok(dir) = std::env::var("CLIPDECK_CLOUD_DIR") else { return };
+        let files = collect_mp4s(&[dir]);
+        let cloud: Vec<_> = files.iter().filter(|(_, _, m)| is_cloud_only(file_attrs(m))).collect();
+        eprintln!("found {} clips, {} cloud-only", files.len(), cloud.len());
+        let (_, path, _) = cloud.first().expect("no cloud-only clip");
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("t.webp");
+        let mut r = thumbnail_webp(path, &out);
+        for i in 0..8 {
+            if r.is_ok() { break }
+            eprintln!("try {i}: {r:?}");
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            r = thumbnail_webp(path, &out);
+        }
+        let info = cloud_probe(path);
+        let still = is_cloud_only(file_attrs(&std::fs::metadata(path).unwrap()));
+        eprintln!("{}: thumb {:?} ({} bytes), duration {}, still cloud-only {}", path.display(), r, out.metadata().map_or(0, |m| m.len()), info.duration, still);
+        assert!(still, "asking for the thumbnail downloaded the clip");
     }
 }
