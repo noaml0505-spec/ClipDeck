@@ -23,6 +23,13 @@ describe('downloads', () => {
     expect(out[2]).toBe(c);
   });
 
+  it('patchClip keeps a thumbnail that arrived before the downloaded clip', () => {
+    const b = { ...clip('b', true), thumb: 'C:\\t\\b.webp' };
+    const out = patchClip([b], { ...clip('b'), duration: 30 });
+    expect(out[0].thumb).toBe('C:\\t\\b.webp');
+    expect(out[0].duration).toBe(30);
+  });
+
   it('patchClip leaves the list alone when the clip is not in it', () => {
     const list = [clip('a')];
     expect(patchClip(list, clip('z'))).toBe(list);

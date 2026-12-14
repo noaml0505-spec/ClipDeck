@@ -578,6 +578,11 @@ pub async fn hydrate(app: AppHandle, path: String) -> Result<ClipInfo, String> {
             let mut clip = library::clip_info(root, &p, size, mtime, info);
             clip.cloud = library::is_cloud_only(library::file_attrs(&meta));
             clip.thumb = state.thumbs.existing(&clip);
+            // The provider may have had no thumbnail for it (OneDrive makes none for big videos):
+            // it is local now, so make one; it stays after the clip goes back to the cloud.
+            if clip.thumb.is_none() && clip.has_video && !clip.cloud {
+                state.thumbs.enqueue(std::slice::from_ref(&clip));
+            }
             GameResolver::new(&state).apply(&mut clip);
             Ok(clip)
         })();

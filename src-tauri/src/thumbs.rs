@@ -8,6 +8,12 @@ pub fn thumb_path(cache_dir: &Path, key: &str) -> PathBuf {
     cache_dir.join("thumbs").join(format!("{key}.webp"))
 }
 
+/// Marker left when the cloud provider gave no thumbnail for a cloud-only clip (OneDrive makes
+/// none for videos over about 250 MB), so later launches don't ask again for the same file.
+pub fn no_cloud_thumb_path(cache_dir: &Path, key: &str) -> PathBuf {
+    cache_dir.join("thumbs").join(format!("{key}.none"))
+}
+
 /// Writes `out` atomically (via `out.tmp`); on failure neither file exists.
 pub fn generate(src: &Path, out: &Path) -> Result<(), String> {
     if let Some(dir) = out.parent() {
@@ -99,6 +105,12 @@ impl ThumbQueue {
                         }
                         continue;
                     }
+                    // The provider has none for it: remember, so later launches don't ask again.
+                    Err(e) if e == crate::shell::PENDING => {
+                        let marker = no_cloud_thumb_path(&cache_dir, &key);
+                        let _ = marker.parent().map(std::fs::create_dir_all);
+                        let _ = std::fs::write(marker, b"");
+                    }
                     Err(_) => {}
                 }
                 shared.queue.lock().unwrap().1.remove(&key);
@@ -113,11 +125,13 @@ impl ThumbQueue {
         p.exists().then(|| p.to_string_lossy().to_string())
     }
 
-    /// Queue every clip without a cached thumbnail (duplicates are ignored).
+    /// Queue every clip without a cached thumbnail (duplicates are ignored), except cloud-only
+    /// clips the provider already gave none for.
     pub fn enqueue(&self, clips: &[ClipInfo]) {
         let mut q = self.shared.queue.lock().unwrap();
         for clip in clips {
-            if self.existing(clip).is_none() && q.1.insert(clip.key()) {
+            let gave_up = clip.cloud && no_cloud_thumb_path(&self.cache_dir, &clip.key()).exists();
+            if self.existing(clip).is_none() && !gave_up && q.1.insert(clip.key()) {
                 q.0.push_back((clip.clone(), 0));
             }
         }
@@ -265,6 +279,55 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(*calls.lock().unwrap(), PENDING_TRIES);
+    }
+
+    /// Waits until the queue has let go of `key` (generated, given up, or never queued).
+    fn wait_idle(q: &ThumbQueue, key: &str) {
+        let start = std::time::Instant::now();
+        while q.shared.queue.lock().unwrap().1.contains(key) {
+            assert!(start.elapsed() < Duration::from_secs(30), "still queued");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn cloud_clip_without_a_cloud_thumbnail_is_not_asked_again() {
+        let d = tempfile::tempdir().unwrap();
+        let clip = cloud_clip(d.path());
+        let calls = Arc::new(Mutex::new(0u32));
+        let start = |calls: Arc<Mutex<u32>>| {
+            ThumbQueue::start_with(d.path().join("cache"), 1, Box::new(|_, _| panic!("no thumbnail expected")),
+                Box::new(move |_: &Path, _: &Path| {
+                    *calls.lock().unwrap() += 1;
+                    Err(crate::shell::PENDING.to_string())
+                }))
+        };
+        let q = start(calls.clone());
+        q.enqueue(std::slice::from_ref(&clip));
+        wait_idle(&q, &clip.key());
+        assert_eq!(*calls.lock().unwrap(), PENDING_TRIES);
+        // Next launch (a new queue on the same cache): the clip is skipped outright.
+        let again = Arc::new(Mutex::new(0u32));
+        let q2 = start(again.clone());
+        q2.enqueue(std::slice::from_ref(&clip));
+        assert!(!q2.shared.queue.lock().unwrap().1.contains(&clip.key()), "not queued");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(*again.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn played_cloud_clip_still_gets_a_thumbnail() {
+        let d = tempfile::tempdir().unwrap();
+        let mut clip = cloud_clip(d.path());
+        let cache = d.path().join("cache");
+        std::fs::create_dir_all(cache.join("thumbs")).unwrap();
+        std::fs::write(no_cloud_thumb_path(&cache, &clip.key()), b"").unwrap();
+        // Downloaded to play it: now local, so the marker doesn't apply.
+        clip.cloud = false;
+        let shared = Arc::new(Shared { queue: Mutex::new((VecDeque::new(), HashSet::new())), wake: Condvar::new() });
+        let q = ThumbQueue { shared, cache_dir: cache };
+        q.enqueue(std::slice::from_ref(&clip));
+        assert!(q.shared.queue.lock().unwrap().1.contains(&clip.key()));
     }
 
     #[test]
