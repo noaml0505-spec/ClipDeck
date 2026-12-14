@@ -32,6 +32,8 @@ pub fn generate(src: &Path, out: &Path) -> Result<(), String> {
 }
 
 type OnReady = dyn Fn(String, String) + Send + Sync;
+/// Writes the thumbnail of a cloud-only clip `src` to `out` without reading the clip's data.
+pub type CloudGen = dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync;
 
 struct Shared {
     queue: Mutex<(VecDeque<ClipInfo>, HashSet<String>)>,
@@ -46,12 +48,19 @@ pub struct ThumbQueue {
 }
 
 impl ThumbQueue {
-    /// `on_ready(clip_path, thumb_path)` is called after each thumbnail is written.
+    /// `on_ready(clip_path, thumb_path)` is called after each thumbnail is written. Cloud-only
+    /// clips get the thumbnail Windows shows in Explorer (never downloading the clip).
     pub fn start(cache_dir: PathBuf, workers: usize, on_ready: Box<OnReady>) -> ThumbQueue {
+        ThumbQueue::start_with(cache_dir, workers, on_ready, Box::new(crate::shell::thumbnail_webp))
+    }
+
+    /// `start`, with the generator used for cloud-only clips given.
+    pub fn start_with(cache_dir: PathBuf, workers: usize, on_ready: Box<OnReady>, cloud_gen: Box<CloudGen>) -> ThumbQueue {
         let shared = Arc::new(Shared { queue: Mutex::new((VecDeque::new(), HashSet::new())), wake: Condvar::new() });
         let on_ready: Arc<OnReady> = Arc::from(on_ready);
+        let cloud_gen: Arc<CloudGen> = Arc::from(cloud_gen);
         for _ in 0..workers.max(1) {
-            let (shared, on_ready, cache_dir) = (shared.clone(), on_ready.clone(), cache_dir.clone());
+            let (shared, on_ready, cache_dir, cloud_gen) = (shared.clone(), on_ready.clone(), cache_dir.clone(), cloud_gen.clone());
             std::thread::spawn(move || loop {
                 let clip = {
                     let mut q = shared.queue.lock().unwrap();
@@ -64,7 +73,8 @@ impl ThumbQueue {
                 };
                 let key = clip.key();
                 let out = thumb_path(&cache_dir, &key);
-                if out.exists() || generate(Path::new(&clip.path), &out).is_ok() {
+                let make = || if clip.cloud { cloud_gen(Path::new(&clip.path), &out) } else { generate(Path::new(&clip.path), &out) };
+                if out.exists() || make().is_ok() {
                     on_ready(clip.path.clone(), out.to_string_lossy().to_string());
                 }
                 shared.queue.lock().unwrap().1.remove(&key);
@@ -147,6 +157,37 @@ mod tests {
         assert_eq!(p, path.to_string_lossy());
         assert!(Path::new(&t).exists());
         assert_eq!(q.existing(&clips[0]), Some(t));
+    }
+
+    #[test]
+    fn queue_uses_cloud_generator_for_cloud_clips_only() {
+        let d = tempfile::tempdir().unwrap();
+        let local = make_clip(d.path(), "a.mp4", 1, 1);
+        let cloud = d.path().join("cloud.mp4");
+        std::fs::write(&cloud, "online-only placeholder").unwrap();
+        let mut clips = crate::library::scan_with(&[d.path().to_string_lossy().to_string()], &crate::library::ProbeCache::default(), |p| {
+            Ok(crate::probe::ProbeInfo { duration: 1.0, audio_tracks: 1, has_video: p == local.as_path() })
+        }, |_| {});
+        for c in &mut clips {
+            c.cloud = Path::new(&c.path) == cloud;
+        }
+        let asked = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let asked2 = asked.clone();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let q = ThumbQueue::start_with(d.path().join("cache"), 1, Box::new(move |p, _| tx.lock().unwrap().send(p).unwrap()),
+            Box::new(move |src: &Path, out: &Path| {
+                asked2.lock().unwrap().push(src.to_path_buf());
+                std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+                std::fs::write(out, b"webp").map_err(|e| e.to_string())
+            }));
+        q.enqueue(&clips);
+        let mut ready = vec![rx.recv_timeout(Duration::from_secs(10)).unwrap(), rx.recv_timeout(Duration::from_secs(10)).unwrap()];
+        ready.sort();
+        let mut want = vec![local.to_string_lossy().to_string(), cloud.to_string_lossy().to_string()];
+        want.sort();
+        assert_eq!(ready, want);
+        assert_eq!(*asked.lock().unwrap(), vec![cloud.clone()]);
     }
 
     #[test]

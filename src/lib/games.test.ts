@@ -4,7 +4,7 @@ import { commonGame, gameCounts, gameLabel, groupByGame, NOT_A_GAME, UNTAGGED } 
 
 let t = 1000;
 const clip = (name: string, game: string | null, gameSource: GameSource = game ? 'detected' : 'none'): ClipInfo => ({
-  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: t--, duration: 60, audioTracks: 1, hasVideo: true, thumb: null, game, gameSource,
+  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: t--, duration: 60, audioTracks: 1, hasVideo: true, thumb: null, game, gameSource, cloud: false,
 });
 
 describe('gameLabel', () => {

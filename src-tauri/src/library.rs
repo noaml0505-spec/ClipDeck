@@ -26,6 +26,9 @@ pub struct ClipInfo {
     pub game: Option<String>,
     #[serde(default)]
     pub game_source: GameSource,
+    /// Online-only cloud file (OneDrive placeholder): listed without reading its data.
+    #[serde(default)]
+    pub cloud: bool,
 }
 
 /// Where a clip's game comes from, highest priority first.
@@ -193,19 +196,44 @@ pub fn collect_mp4s(folders: &[String]) -> Vec<(String, PathBuf, std::fs::Metada
     out
 }
 
+const HIDDEN: u32 = 0x2;
+const SYSTEM: u32 = 0x4;
+const REPARSE_POINT: u32 = 0x400;
+const OFFLINE: u32 = 0x1000;
+const RECALL_ON_OPEN: u32 = 0x40000;
+const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+
+/// Whether a file's attributes mark a cloud placeholder whose data is not on this PC
+/// (OneDrive "online-only"). Reading such a file downloads it.
+pub fn is_cloud_only(attrs: u32) -> bool {
+    attrs & (RECALL_ON_DATA_ACCESS | OFFLINE) != 0
+}
+
+/// Windows file attributes from metadata the directory walk already has (no file is opened).
 #[cfg(windows)]
-fn skip_dir_attrs(meta: &std::fs::Metadata) -> bool {
+pub fn file_attrs(meta: &std::fs::Metadata) -> u32 {
     use std::os::windows::fs::MetadataExt;
-    meta.file_attributes() & (0x2 | 0x4 | 0x400) != 0
+    meta.file_attributes()
 }
 
 #[cfg(not(windows))]
-fn skip_dir_attrs(_meta: &std::fs::Metadata) -> bool {
-    false
+pub fn file_attrs(_meta: &std::fs::Metadata) -> u32 {
+    0
+}
+
+/// Hidden and system dirs are skipped, and so are reparse points (junctions, symlinks), except
+/// cloud-file placeholder dirs (OneDrive folders), which are walked.
+fn skip_dir_bits(attrs: u32) -> bool {
+    let cloud = attrs & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE) != 0;
+    attrs & (HIDDEN | SYSTEM) != 0 || (attrs & REPARSE_POINT != 0 && !cloud)
+}
+
+fn skip_dir_attrs(meta: &std::fs::Metadata) -> bool {
+    skip_dir_bits(file_attrs(meta))
 }
 
 pub fn scan(folders: &[String], cache: &ProbeCache, on_partial: impl FnMut(&[ClipInfo])) -> Vec<ClipInfo> {
-    scan_with(folders, cache, crate::probe::probe, on_partial)
+    scan_full(folders, cache, crate::probe::probe, crate::shell::cloud_probe, |_, m| file_attrs(m), on_partial)
 }
 
 /// Partial lists are only worth sending for a big batch of new files (not each new replay).
@@ -241,6 +269,7 @@ fn clip_info(folder: String, path: &Path, size: u64, mtime: i64, info: ProbeInfo
         thumb: None,
         game: None,
         game_source: GameSource::None,
+        cloud: false,
     }
 }
 
@@ -264,21 +293,44 @@ pub fn scan_with(
     folders: &[String],
     cache: &ProbeCache,
     probe: impl Fn(&Path) -> Result<ProbeInfo, String> + Sync,
+    on_partial: impl FnMut(&[ClipInfo]),
+) -> Vec<ClipInfo> {
+    let no_info = |_: &Path| ProbeInfo { duration: 0.0, audio_tracks: 0, has_video: true };
+    scan_full(folders, cache, probe, no_info, |_, m| file_attrs(m), on_partial)
+}
+
+/// `scan_with`, plus the cloud seams: `attrs` gives a file's attributes, and a cloud-only file
+/// the index doesn't know is never probed (that would download it): it is listed with
+/// `cloud_info` (what Windows knows without downloading), which is not cached.
+pub fn scan_full(
+    folders: &[String],
+    cache: &ProbeCache,
+    probe: impl Fn(&Path) -> Result<ProbeInfo, String> + Sync,
+    cloud_info: impl Fn(&Path) -> ProbeInfo,
+    attrs: impl Fn(&Path, &std::fs::Metadata) -> u32,
     mut on_partial: impl FnMut(&[ClipInfo]),
 ) -> Vec<ClipInfo> {
     let files = collect_mp4s(folders);
     let mut clips = Vec::new();
     let mut unknown = Vec::new();
+    let mut cloud_unknown = Vec::new();
     {
         let index = cache.index.lock().unwrap();
         for (folder, path, meta) in files {
             let (size, mtime) = (meta.len(), modified_ms(&meta));
+            let cloud = is_cloud_only(attrs(&path, &meta));
             let key = cache_key(&path.to_string_lossy(), size, mtime);
             match index.entries.get(&key) {
-                Some(info) => clips.push(clip_info(folder, &path, size, mtime, *info)),
+                Some(info) => clips.push(ClipInfo { cloud, ..clip_info(folder, &path, size, mtime, *info) }),
+                None if cloud => cloud_unknown.push((folder, path, size, mtime)),
                 None => unknown.push(Unknown { key, folder, path, size, mtime }),
             }
         }
+    }
+    // Outside the index lock: asking Windows may take a moment.
+    for (folder, path, size, mtime) in cloud_unknown {
+        let info = cloud_info(&path);
+        clips.push(ClipInfo { cloud: true, ..clip_info(folder, &path, size, mtime, info) });
     }
     if !unknown.is_empty() {
         let report = unknown.len() >= PARTIAL_MIN_UNKNOWN;
@@ -472,6 +524,72 @@ mod tests {
         assert!(scan_with(&folders, &cache, |_| Err("busy".into()), |_| {}).is_empty());
         assert!(cache.index.lock().unwrap().entries.is_empty());
         assert_eq!(scan_with(&folders, &cache, fake, |_| {}).len(), 1);
+    }
+
+    /// Files whose name starts with "cloud" look like OneDrive online-only placeholders.
+    fn fake_attrs(p: &Path, _: &std::fs::Metadata) -> u32 {
+        if p.file_name().unwrap().to_string_lossy().starts_with("cloud") { 0x400000 } else { 0 }
+    }
+    fn no_cloud_info(_: &Path) -> ProbeInfo {
+        ProbeInfo { duration: 0.0, audio_tracks: 0, has_video: true }
+    }
+    fn no_probe_for_cloud(p: &Path) -> Result<ProbeInfo, String> {
+        assert!(!p.file_name().unwrap().to_string_lossy().starts_with("cloud"), "probed a cloud-only file");
+        fake(p)
+    }
+
+    #[test]
+    fn is_cloud_only_matches_recall_and_offline() {
+        assert!(is_cloud_only(0x400000));
+        assert!(is_cloud_only(0x1000));
+        assert!(!is_cloud_only(0x80000));
+        assert!(!is_cloud_only(0));
+    }
+
+    #[test]
+    fn cloud_clip_is_listed_without_probing() {
+        let d = tempfile::tempdir().unwrap();
+        touch(&d.path().join("cloud1.mp4"), 200);
+        touch(&d.path().join("local.mp4"), 100);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let clips = scan_full(&folders, &ProbeCache::default(), no_probe_for_cloud, no_cloud_info, fake_attrs, |_| {});
+        assert_eq!(clips.len(), 2);
+        assert_eq!((clips[0].name.as_str(), clips[0].cloud, clips[0].duration), ("cloud1", true, 0.0));
+        assert_eq!((clips[1].name.as_str(), clips[1].cloud, clips[1].duration), ("local", false, 60.0));
+    }
+
+    #[test]
+    fn cloud_clip_uses_cached_probe_without_probing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("cloud1.mp4");
+        touch(&p, 200);
+        let meta = std::fs::metadata(&p).unwrap();
+        let cache = ProbeCache::default();
+        let key = cache_key(&p.to_string_lossy(), meta.len(), modified_ms(&meta));
+        cache.index.lock().unwrap().entries.insert(key, ProbeInfo { duration: 42.0, audio_tracks: 3, has_video: true });
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let clips = scan_full(&folders, &cache, no_probe_for_cloud, no_cloud_info, fake_attrs, |_| {});
+        assert_eq!((clips[0].duration, clips[0].audio_tracks, clips[0].cloud), (42.0, 3, true));
+    }
+
+    #[test]
+    fn cloud_info_is_not_cached() {
+        let d = tempfile::tempdir().unwrap();
+        touch(&d.path().join("cloud1.mp4"), 200);
+        let folders = vec![d.path().to_string_lossy().to_string()];
+        let cache = ProbeCache::default();
+        scan_full(&folders, &cache, no_probe_for_cloud, |_| ProbeInfo { duration: 9.0, audio_tracks: 0, has_video: true }, fake_attrs, |_| {});
+        assert!(cache.index.lock().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn cloud_placeholder_dirs_are_walked() {
+        assert!(!skip_dir_bits(0x400 | 0x400000));
+        assert!(!skip_dir_bits(0x400 | 0x40000));
+        assert!(skip_dir_bits(0x400));
+        assert!(skip_dir_bits(0x2));
+        assert!(skip_dir_bits(0x4 | 0x400000));
+        assert!(!skip_dir_bits(0x10));
     }
 
     fn is_newest_first(clips: &[ClipInfo]) -> bool {

@@ -18,6 +18,8 @@ export type ClipInfo = {
   /** Display name of the clip's game; null = "Not a game" (manual/detected) or Untagged ('none'). */
   game: string | null;
   gameSource: GameSource;
+  /** Online-only cloud file (OneDrive): listed without being downloaded; downloads on play. */
+  cloud: boolean;
 };
 
 export type GameSource = 'manual' | 'detected' | 'folder' | 'none';

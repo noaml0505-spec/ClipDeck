@@ -4,7 +4,7 @@ import { filterClips } from './filter';
 import { nameError } from './names';
 
 const clip = (name: string, game: string | null = null, gameSource: ClipInfo['gameSource'] = game ? 'detected' : 'none'): ClipInfo => ({
-  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game, gameSource,
+  path: `C:\\c\\${name}.mp4`, name, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game, gameSource, cloud: false,
 });
 const clips = [clip('Replay 2026-12-09'), clip('קליפ מטורף'), clip('UltraKill'), clip('replay old')];
 

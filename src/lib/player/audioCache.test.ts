@@ -3,7 +3,7 @@ import type { ClipInfo } from '$lib/api';
 import { AudioCache } from './audioCache';
 
 const clip = (path: string): ClipInfo => ({
-  path, name: path, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game: null, gameSource: 'none',
+  path, name: path, folder: 'C:\\c', size: 1, modifiedMs: 1, duration: 60, audioTracks: 4, hasVideo: true, thumb: null, game: null, gameSource: 'none', cloud: false,
 });
 const fakeBuffers = (path: string) => [{ path } as unknown as AudioBuffer];
 
