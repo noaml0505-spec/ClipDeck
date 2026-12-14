@@ -53,8 +53,8 @@
       "icons/icon.ico"
     ],
     "publisher": "NOAM",
-    "shortDescription": "Browse, trim and share your OBS replay clips",
-    "longDescription": "A fast, lightweight library and player for OBS Replay Buffer clips, with per-track audio, trimming and audio export.",
+    "shortDescription": "Browse, trim and share your video clips",
+    "longDescription": "A fast, lightweight library and player for your video clips, with per-track audio, trimming and audio export.",
     "category": "Video",
     "copyright": "",
     "windows": {

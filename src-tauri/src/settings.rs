@@ -13,10 +13,11 @@ pub struct Settings {
     pub start_with_windows: bool,
 }
 
-/// Manual so settings files from before these fields existed load with the right defaults.
+/// Manual so settings files from before these fields existed load with the right defaults. New
+/// installs do not stay in the tray; a file that already holds the choice keeps it.
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { folders: Vec::new(), favorites: Vec::new(), keep_running_in_background: true, start_with_windows: false }
+        Settings { folders: Vec::new(), favorites: Vec::new(), keep_running_in_background: false, start_with_windows: false }
     }
 }
 
@@ -72,6 +73,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_install_does_not_keep_running_in_background() {
+        assert!(!Settings::default().keep_running_in_background);
+    }
+
+    #[test]
+    fn existing_file_keeps_its_background_choice() {
+        let s: Settings = serde_json::from_str(r#"{"folders":[],"keepRunningInBackground":true}"#).unwrap();
+        assert!(s.keep_running_in_background);
+    }
+
+    #[test]
     fn missing_file_gives_default() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(&dir.path().join("nope.json")), default_settings());
@@ -105,14 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_defaults_keep_running_on() {
+    fn settings_without_the_field_default_to_tray_off() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("s.json");
         std::fs::write(&p, r#"{"folders":[],"favorites":[]}"#).unwrap();
         let s = load(&p);
-        assert!(s.keep_running_in_background);
+        assert!(!s.keep_running_in_background);
         assert!(!s.start_with_windows);
-        assert!(default_settings().keep_running_in_background);
+        assert!(!default_settings().keep_running_in_background);
     }
 
     #[test]

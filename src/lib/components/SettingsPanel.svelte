@@ -121,7 +121,7 @@
     };
   }
 
-  let background = $state(true);
+  let background = $state(false);
   let autostart = $state(false);
   let loaded = $state(false);
   let backgroundError = $state('');
@@ -203,7 +203,7 @@
 
   <section class="about">
     <h3>Background</h3>
-    <p class="hint">In the background ClipDeck sits in the tray and notes which game each new clip is from.</p>
+    <p class="hint">In the background ClipDeck sits in the tray and notes which app each new clip was recorded in.</p>
     <div class="switches">
       <Switch label="Keep running in the background when closed" bind:checked={background} disabled={!loaded}
         onchange={(on) => applySwitch(() => setBackground(on))} />

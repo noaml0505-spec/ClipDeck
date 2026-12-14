@@ -26,7 +26,7 @@ describe('filterClips', () => {
   const tagged = [clip('a', 'Fortnite'), clip('b', 'fortnite', 'folder'), clip('c', 'Apex'), clip('d', null, 'manual'), clip('e')];
   it('filter_by_game_label', () => {
     expect(filterClips(tagged, '', false, new Set(), 'FORT NITE').map((c) => c.name)).toEqual(['a', 'b']);
-    expect(filterClips(tagged, '', false, new Set(), 'Not a game').map((c) => c.name)).toEqual(['d']);
+    expect(filterClips(tagged, '', false, new Set(), 'No app').map((c) => c.name)).toEqual(['d']);
     expect(filterClips(tagged, 'c', false, new Set(), 'Fortnite')).toEqual([]);
     expect(filterClips(tagged, '', false, new Set(), null)).toEqual(tagged);
   });

@@ -214,7 +214,7 @@ fn update_tags(app: &AppHandle, f: impl FnOnce(&mut TagStore)) -> Result<(), Str
     let state = app.state::<AppState>();
     let mut tags = state.tags.lock().unwrap();
     f(&mut tags);
-    tags.save(&settings::games_path()).map_err(|e| format!("Couldn't save game tags: {e}"))
+    tags.save(&settings::games_path()).map_err(|e| format!("Couldn't save app tags: {e}"))
 }
 
 /// A clip list and the scan generation it comes from. The UI ignores a list older than the

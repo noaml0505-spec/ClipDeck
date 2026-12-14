@@ -135,10 +135,10 @@
 
 <svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') { e.stopPropagation(); open = false; moreBtn?.focus(); } }} />
 
-<div class="row" class:pending={!ready} bind:this={row} role="radiogroup" aria-label="Game">
+<div class="row" class:pending={!ready} bind:this={row} role="radiogroup" aria-label="App">
   <span class="chip-hl" bind:this={hl} aria-hidden="true"><span class="cap" bind:this={hlCapL}></span><span class="mid" bind:this={hlMid}></span><span class="cap" bind:this={hlCapR}></span></span>
   <button class="chip" class:on={active === null} role="radio" aria-checked={active === null} data-no-ripple onclick={() => choose(null)}>
-    All games <b>{total}</b>
+    All apps <b>{total}</b>
   </button>
   {#each shown as g (g.key)}
     <button class="chip" class:on={active === g.label} role="radio" aria-checked={active === g.label} title={g.label} data-no-ripple
@@ -179,7 +179,7 @@
 <!-- The zero-size, clipped wrapper keeps it from widening the page however many games there are. -->
 <div class="measure-wrap" aria-hidden="true">
 <div class="row measure" bind:this={measure}>
-  <span class="chip">All games <b>{total}</b></span>
+  <span class="chip">All apps <b>{total}</b></span>
   {#each games as g (g.key)}<span class="chip"><span class="label">{g.label}</span> <b>{g.count}</b></span>{/each}
   <span class="chip more"><span class="label">More</span> {@render chevron()}</span>
   {#if active !== null}<span class="chip more"><span class="label">{active}</span> {@render chevron()}</span>{/if}

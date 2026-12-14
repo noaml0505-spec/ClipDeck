@@ -34,8 +34,8 @@
 <section class="welcome" in:fade>
   <div class="card" in:rise={{ y: 14 }}>
     <h2>Welcome to ClipDeck</h2>
-    <p class="lead">A fast, lightweight library and player for your OBS replay clips.</p>
-    <p class="step">Choose the folder where OBS saves your replays. ClipDeck watches it, so new clips show up on their own.</p>
+    <p class="lead">A fast, lightweight library and player for your video clips.</p>
+    <p class="step">Choose the folder where your clips are saved. ClipDeck watches it, so new clips show up on their own.</p>
     <button class="primary b-choose" class:is-busy={busy} class:opened={busy} aria-busy={busy} disabled={busy} data-no-ripple
       use:result={{ kind: 'check', key: doneKey || null, ms: 900 }} onclick={choose}>
       <span class="fill" aria-hidden="true"></span>

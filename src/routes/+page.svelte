@@ -25,7 +25,7 @@
   import Welcome from '$lib/components/Welcome.svelte';
 
   let clips = $state<ClipInfo[]>([]);
-  let settings = $state<Settings>({ folders: [], favorites: [], keepRunningInBackground: true, startWithWindows: false });
+  let settings = $state<Settings>({ folders: [], favorites: [], keepRunningInBackground: false, startWithWindows: false });
   let loaded = $state(false);
   let query = $state('');
   let favoritesOnly = $state(false);
@@ -294,7 +294,7 @@
     try {
       await setGame(cs.map((c) => c.path), game, clear);
     } catch (e) {
-      showToast(`Couldn't set the game: ${e}`);
+      showToast(`Couldn't set the app: ${e}`);
     }
   }
 
@@ -337,7 +337,7 @@
     const shared = commonGame(cs);
     const sharedKey = shared?.game != null ? normalizeGame(shared.game) : null;
     return {
-      label: 'Game',
+      label: 'App',
       children: [
         ...games.filter((g) => g.key.startsWith('game:')).map((g) => ({
           label: g.label,
@@ -345,7 +345,7 @@
           run: () => tagGame(cs, g.label),
         })),
         { label: NOT_A_GAME, checked: shared !== null && shared.game === null, run: () => tagGame(cs, null) },
-        { label: 'New game…', icon: 'plus', run: () => (dialog = { kind: 'game', clips: cs }) },
+        { label: 'New app…', icon: 'plus', run: () => (dialog = { kind: 'game', clips: cs }) },
         { label: 'Clear', run: () => tagGame(cs, null, true) },
       ],
     };
@@ -402,9 +402,9 @@
         <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5.5" width="15" height="14" rx="2" /><path d="M4.5 10h15M9 3.5v4M15 3.5v4M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01" /></svg>
         <span class="lbl">Month</span>
       </button>
-      <button role="radio" aria-checked={groupBy === 'game'} class="b-game" class:active={groupBy === 'game'} title="Group by game" onclick={() => setGroupBy('game')}>
-        <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8.5h10a4 4 0 0 1 3.9 4.8l-.8 3.6a2.3 2.3 0 0 1-4 .9L14.5 16h-5l-1.6 1.8a2.3 2.3 0 0 1-4-.9l-.8-3.6A4 4 0 0 1 7 8.5z" /><path d="M8 11.5v3M6.5 13h3M15.5 12h.01M17.5 14h.01" /></svg>
-        <span class="lbl">Game</span>
+      <button role="radio" aria-checked={groupBy === 'game'} class="b-game" class:active={groupBy === 'game'} title="Group by app" onclick={() => setGroupBy('game')}>
+        <svg class="seg-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><path d="M3.5 9h17M6.5 7h.01M9 7h.01" /></svg>
+        <span class="lbl">App</span>
       </button>
     </div>
     {#if loaded}
@@ -451,7 +451,7 @@
     {:else if settings.folders.length === 0}
       <Welcome {problem} onchosen={(f) => { settings.folders = f; reload(); }} />
     {:else if clips.length === 0}
-      <p class="empty" in:fade>No clips in these folders yet. Saved replays show up here automatically.</p>
+      <p class="empty" in:fade>No clips in these folders yet. New clips show up here automatically.</p>
     {:else if visible.length === 0}
       <p class="empty" in:fade>{
         query ? `No clips match "${query}"${activeGame ? ` in ${activeGame}` : ''}.`
@@ -504,7 +504,7 @@
     confirmLabel="Move to Recycle Bin" danger onconfirm={() => confirmDelete(cs)} onclose={() => (dialog = null)} />
 {:else if dialog?.kind === 'game'}
   {@const cs = dialog.clips}
-  <Dialog title="New game" message={cs.length === 1 ? `Tag "${cs[0].name}" with a new game.` : `Tag ${cs.length} clips with a new game.`}
+  <Dialog title="New app" message={cs.length === 1 ? `Tag "${cs[0].name}" with a new app.` : `Tag ${cs.length} clips with a new app.`}
     confirmLabel="Tag" initialValue="" validate={(v) => (v.trim() ? null : "Name can't be empty.")}
     onconfirm={async (name) => { await setGame(cs.map((c) => c.path), name); }} onclose={() => (dialog = null)} />
 {/if}

@@ -1,6 +1,6 @@
 import type { ClipInfo } from './api';
 
-export const NOT_A_GAME = 'Not a game';
+export const NOT_A_GAME = 'No app';
 export const UNTAGGED = 'Untagged';
 
 /** Same rule as the Rust side: case- and whitespace-insensitive. */
