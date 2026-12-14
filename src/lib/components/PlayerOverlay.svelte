@@ -13,9 +13,11 @@
   import Switch from './Switch.svelte';
   import { DUR, fade, pop, rise, unfold, zoom } from '$lib/motion';
 
-  let { clips, index, favorite, from = null, onclose, onnavigate, onfavorite, oncopy, onrename, ondelete, onedited }: {
+  let { clips, index, favorite, from = null, download = null, onclose, onnavigate, onfavorite, oncopy, onrename, ondelete, onedited }: {
     clips: ClipInfo[];
     index: number;
+    /** Download progress (0..1) while the shown cloud clip downloads; null otherwise. */
+    download?: number | null;
     favorite: boolean;
     /** The card thumbnail it was opened from (zooms out of it, and back into it on close), or null. */
     from?: DOMRect | null;
@@ -65,6 +67,14 @@
   let preview: { parts: { start: number; end: number }[]; i: number } | null = null;
 
   function load(c: ClipInfo) {
+    // A cloud clip plays once the page has downloaded it (the clip then arrives with cloud off);
+    // until then nothing may read the file, so the previous clip is let go and the poster shows.
+    if (c.cloud) {
+      if (loadedKey) release();
+      firstFrame = false;
+      stems = [];
+      return;
+    }
     const key = `${c.path}|${c.modifiedMs}`;
     if (!video || key === loadedKey) return;
     // Recreated after release() (delete/replace let go of the file).
@@ -80,7 +90,8 @@
     player.load(c, assetUrl(c.path));
     stems = player.stems;
     enabled = stems.map(() => true);
-    audio().cache.prefetch([clips[index - 1], clips[index + 1]].filter(Boolean));
+    // Never a cloud neighbour: reading its audio would download it.
+    audio().cache.prefetch([clips[index - 1], clips[index + 1]].filter((n) => n && !n.cloud));
   }
 
   /** Let go of the video file (Windows won't move or delete a file that is open). */
@@ -374,10 +385,10 @@
         <span class="ico"><span class="ico-main"><Icon name="copy" /></span><span class="ico-check"><Icon name="check" /></span></span>
         <span class="pill" aria-hidden="true"><Icon name="check" size={13} />Copied</span>
       </button>
-      <button class="tool trim" class:on={mode === 'edit'} class:snipping onclick={toggleTrim} disabled={progress !== null} title="Trim and audio tracks">
+      <button class="tool trim" class:on={mode === 'edit'} class:snipping onclick={toggleTrim} disabled={progress !== null || clip.cloud} title="Trim and audio tracks">
         <span class="ico"><Icon name="trim" /></span>
       </button>
-      <button class="tool exp" class:on={mode === 'export'} class:waving onclick={openExport} disabled={progress !== null} title="Export audio">
+      <button class="tool exp" class:on={mode === 'export'} class:waving onclick={openExport} disabled={progress !== null || clip.cloud} title="Export audio">
         <span class="ico"><span class="ico-main"><Icon name="music" /></span><span class="bars" aria-hidden="true"><span></span><span></span><span></span><span></span></span></span>
       </button>
       <button class="tool danger" class:lid-open={lidOpen} onclick={remove} disabled={progress !== null} title="Delete">
@@ -398,6 +409,15 @@
           <div class="poster audio-only">Audio only</div>
         {:else if clip.thumb && !firstFrame}
           {#key clip.path}<img class="poster" src={assetUrl(clip.thumb)} alt="" in:fade={{ duration: DUR.base }} out:fade={{ duration: DUR.slow }} />{/key}
+        {/if}
+        {#if clip.cloud}
+          <span class="dl" role="progressbar" aria-label="Downloading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((download ?? 0) * 100)} in:fade={{ duration: DUR.base }}>
+            <svg viewBox="0 0 36 36" width="64" height="64" aria-hidden="true">
+              <circle class="dl-track" cx="18" cy="18" r="15" />
+              <circle class="dl-fill" cx="18" cy="18" r="15" pathLength="1" style:stroke-dashoffset={1 - (download ?? 0)} />
+            </svg>
+            <span class="dl-text">Downloading from the cloud…</span>
+          </span>
         {/if}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={video} class:ready={firstFrame} onloadedmetadata={() => { if (video?.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight; }} onloadeddata={() => (firstFrame = true)} onclick={() => player?.toggle()} playsinline></video>
@@ -645,6 +665,24 @@
   video { opacity: 0; transition: opacity var(--dur-slow) var(--ease-out); }
   video.ready { opacity: 1; }
   .poster { z-index: 1; }
+  /* Download ring over the poster while a cloud clip downloads. */
+  .dl {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    background: rgb(8 9 12 / 0.45);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .dl svg { transform: rotate(-90deg); filter: drop-shadow(0 2px 8px rgb(0 0 0 / 0.5)); }
+  .dl circle { fill: none; stroke-width: 3; }
+  .dl-track { stroke: rgb(255 255 255 / 0.18); }
+  .dl-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1; transition: stroke-dashoffset 120ms linear; }
+  @media (prefers-reduced-motion: reduce) { .dl-fill { transition: none; } }
   .audio-only { display: grid; place-items: center; color: var(--muted); pointer-events: none; }
   .nav {
     width: 40px;

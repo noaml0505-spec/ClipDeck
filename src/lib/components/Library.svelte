@@ -9,13 +9,15 @@
   import ClipCard from './ClipCard.svelte';
   import Slice from './Slice.svelte';
 
-  let { clips, groupBy = 'day', favorites, selected, onopen, oncontext, onfavorite }: {
+  let { clips, groupBy = 'day', favorites, selected, downloads = new Map(), onopen, oncontext, onfavorite }: {
     /** Newest first; in Game grouping already in `groupByGame` order. */
     clips: ClipInfo[];
     groupBy?: 'day' | 'month' | 'game';
     favorites: Set<string>;
     /** Paths of the multi-selected clips. */
     selected: Set<string>;
+    /** Cloud clips downloading to play: path -> progress 0..1. */
+    downloads?: Map<string, number>;
     onopen: (index: number, e: MouseEvent, from: () => DOMRect) => void;
     oncontext: (clip: ClipInfo, e: MouseEvent) => void;
     /** Resolves true once the favorite was really saved. */
@@ -115,6 +117,7 @@
     {clip}
     favorite={favorites.has(clip.path.toLowerCase())}
     selected={selected.has(clip.path)}
+    download={downloads.get(clip.path) ?? null}
     onopen={(e, from) => onopen(index, e, from)}
     oncontext={(e) => oncontext(clip, e)}
     onfavorite={() => onfavorite(clip)}

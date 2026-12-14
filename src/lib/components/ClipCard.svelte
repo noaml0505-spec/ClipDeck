@@ -7,8 +7,10 @@
   import Icon from './Icon.svelte';
   import Slice from './Slice.svelte';
 
-  let { clip, favorite, selected = false, onopen, oncontext, onfavorite }: {
+  let { clip, favorite, selected = false, download = null, onopen, oncontext, onfavorite }: {
     clip: ClipInfo;
+    /** Download progress (0..1) while this cloud clip downloads to play; null otherwise. */
+    download?: number | null;
     favorite: boolean;
     /** Part of the multi-selection: a ring draws in around it and a check pops in the corner. */
     selected?: boolean;
@@ -50,11 +52,22 @@
       {:else}
         <div class="placeholder"></div>
       {/if}
-      <span class="hover-play" aria-hidden="true">
+      {#if download !== null}
+        <span class="dl" role="progressbar" aria-label="Downloading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(download * 100)}>
+          <svg viewBox="0 0 36 36" width="40" height="40" aria-hidden="true">
+            <circle class="dl-track" cx="18" cy="18" r="15" />
+            <circle class="dl-fill" cx="18" cy="18" r="15" pathLength="1" style:stroke-dashoffset={1 - download} />
+          </svg>
+        </span>
+      {/if}
+      <span class="hover-play" class:hidden={download !== null} aria-hidden="true">
         <svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg>
       </span>
       {#if game !== UNTAGGED}<span class="game" class:none={clip.game === null}>{game}</span>{/if}
-      <span class="duration"><Slice text={formatTime(clip.duration)} /></span>
+      <span class="duration" class:cloud={clip.cloud}>
+        {#if clip.cloud}<svg class="cloud-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><title>In the cloud: downloads when you play it</title><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.6 4.5 4.5 0 0 0 7 18.5z" /></svg>{/if}
+        {#if clip.duration > 0}<Slice text={formatTime(clip.duration)} />{/if}
+      </span>
     </div>
     <span class="sel-ring" aria-hidden="true"></span>
     <span class="sel-check" aria-hidden="true">
@@ -287,7 +300,23 @@
     pointer-events: none;
   }
   .card:hover .thumb::after { opacity: 1; }
-  .duration, .hover-play, .game { z-index: 1; }
+  .duration, .hover-play, .game, .dl { z-index: 1; }
+  .duration.cloud { display: inline-flex; align-items: center; gap: 4px; }
+  .cloud-ico { color: var(--muted); flex: none; }
+  .hover-play.hidden { visibility: hidden; }
+  /* Download ring: the accent arc fills as the clip downloads. */
+  .dl {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgb(8 9 12 / 0.35);
+  }
+  .dl svg { transform: rotate(-90deg); filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.5)); }
+  .dl circle { fill: none; stroke-width: 3; }
+  .dl-track { stroke: rgb(255 255 255 / 0.18); }
+  .dl-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1; transition: stroke-dashoffset 120ms linear; }
+  @media (prefers-reduced-motion: reduce) { .dl-fill { transition: none; } }
   /* Game pill, bottom-left; leaves room for the duration on the right. */
   .game {
     position: absolute;

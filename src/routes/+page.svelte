@@ -1,11 +1,13 @@
 <script lang="ts">
   import '../app.css';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     checkUpdate, copyClip, deleteClips, getSettings, installUpdate, toolsProblem, listClips, onLibraryChanged, onLibraryProgress, onThumbReady, renameClip, setFavorite, setGame,
+    cancelHydrate, clipInUse, clipReleased, hydrate, onHydrateProgress,
     type ClipInfo, type DeleteFailure, type Settings,
   } from '$lib/api';
   import { filterClips } from '$lib/filter';
+  import { patchClip, ratio } from '$lib/downloads';
   import { commonGame, groupByGame, NOT_A_GAME, normalizeGame } from '$lib/games';
   import { range, toggle } from '$lib/selection';
   import { isScanning, LibraryView } from '$lib/progress';
@@ -163,6 +165,49 @@
   let openIndex = $derived(openPath ? playList.findIndex((c) => c.path === openPath) : -1);
   const isFav = (c: ClipInfo) => favorites.has(c.path.toLowerCase());
 
+  // Cloud clips downloading to play: path -> progress 0..1 (replaced, not mutated, so it updates).
+  let downloads = $state(new Map<string, number>());
+  function setDownload(path: string, value: number | null) {
+    const next = new Map(downloads);
+    if (value === null) next.delete(path);
+    else next.set(path, value);
+    downloads = next;
+  }
+
+  /** The clip ready to play: a cloud clip is downloaded first (null if that failed, was cancelled
+   *  or is already running). */
+  async function ensureLocal(c: ClipInfo): Promise<ClipInfo | null> {
+    if (!c.cloud) return c;
+    if (downloads.has(c.path)) return null;
+    setDownload(c.path, 0);
+    try {
+      const local = await hydrate(c.path);
+      clips = patchClip(clips, local);
+      return local;
+    } catch (e) {
+      if (String(e) !== 'cancelled') showToast(`Couldn't download "${c.name}": ${e}`);
+      return null;
+    } finally {
+      setDownload(c.path, null);
+    }
+  }
+
+  // The clip the player shows is in use (never returned to the cloud while shown); a cloud clip
+  // reached by Next/Previous downloads in place. Leaving it releases it and stops its download.
+  $effect(() => {
+    const path = openPath;
+    if (!path) return;
+    clipInUse(path).catch(() => {});
+    untrack(() => {
+      const c = clips.find((x) => x.path === path);
+      if (c?.cloud) ensureLocal(c);
+    });
+    return () => {
+      clipReleased(path).catch(() => {});
+      if (untrack(() => downloads.has(path))) cancelHydrate(path).catch(() => {});
+    };
+  });
+
   function showToast(text: string) {
     toast = text;
     setTimeout(() => { if (toast === text) toast = ''; }, 2500);
@@ -191,6 +236,9 @@
         if (!shown) return;
         clips = shown;
         loaded = true;
+      }),
+      onHydrateProgress(({ path, done, total }) => {
+        if (downloads.has(path)) setDownload(path, ratio(done, total));
       }),
       onThumbReady(({ path, thumb }) => {
         const c = clips.find((x) => x.path === path);
@@ -315,6 +363,16 @@
       selected = range(ordered.map((c) => c.path), anchor, path);
     } else {
       clearSelection();
+      const c = ordered[index];
+      if (c.cloud) {
+        // The card shows the download; the player opens from it once the clip is here.
+        ensureLocal(c).then((local) => {
+          if (!local || openPath) return;
+          openFrom = from();
+          openPath = local.path;
+        });
+        return;
+      }
       openFrom = from();
       openPath = path;
     }
@@ -464,6 +522,7 @@
         {groupBy}
         {favorites}
         {selected}
+        {downloads}
         onopen={clickCard}
         oncontext={openMenu}
         onfavorite={toggleFavorite}
@@ -477,6 +536,7 @@
     bind:this={overlay}
     clips={playList}
     index={openIndex}
+    download={openPath ? (downloads.get(openPath) ?? null) : null}
     favorite={openIndex >= 0 && isFav(playList[openIndex])}
     from={openFrom}
     onclose={() => { openPath = null; openFrom = null; }}
@@ -509,7 +569,12 @@
     onconfirm={async (name) => { await setGame(cs.map((c) => c.path), name); }} onclose={() => (dialog = null)} />
 {/if}
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && !dialog && !openPath && !showSettings) clearSelection(); }} />
+<svelte:window onkeydown={(e) => {
+  if (e.key !== 'Escape' || dialog || openPath || showSettings) return;
+  // Esc stops card downloads (the player isn't open yet), then clears the selection.
+  for (const path of downloads.keys()) cancelHydrate(path).catch(() => {});
+  clearSelection();
+}} />
 
 {#if showSettings}
   <SettingsPanel
