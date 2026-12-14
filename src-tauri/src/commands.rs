@@ -269,6 +269,7 @@ pub fn setup(app: &AppHandle) {
     });
     allow_assets(app);
     restart_watcher(app);
+    start_cloud_returner(app);
 }
 
 /// Scan all folders, attach cached thumbs, queue missing ones, persist the probe index.
@@ -580,6 +581,68 @@ pub async fn hydrate(app: AppHandle, path: String) -> Result<ClipInfo, String> {
     })
     .await?
 }
+
+/// The player started showing `path`: it is not returned to the cloud while shown.
+#[tauri::command]
+pub fn clip_in_use(state: tauri::State<'_, AppState>, path: String) {
+    state.in_use.lock().unwrap().insert(path.to_lowercase());
+}
+
+/// The player stopped showing `path`: its 10 minutes before going back to the cloud start now.
+#[tauri::command]
+pub fn clip_released(state: tauri::State<'_, AppState>, path: String) {
+    state.in_use.lock().unwrap().remove(&path.to_lowercase());
+    let mut h = state.hydrated.lock().unwrap();
+    if let Some(e) = h.get_mut(&path) {
+        e.last_used_ms = crate::cloud::now_ms();
+        let _ = h.save(&hydrated_path(&state));
+    }
+}
+
+/// Once a minute, on a lowest-priority thread, return at most one downloaded clip to the cloud
+/// (or forget one that changed, was pinned or is gone). Freeing touches only attributes.
+pub fn start_cloud_returner(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        lower_thread_priority();
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            return_one(&app);
+        }
+    });
+}
+
+fn return_one(app: &AppHandle) {
+    use crate::cloud::{eligible, Verdict};
+    let state = app.state::<AppState>();
+    let entries = state.hydrated.lock().unwrap().entries.clone();
+    let now = crate::cloud::now_ms();
+    for e in entries {
+        let in_use = state.in_use.lock().unwrap().contains(&e.path.to_lowercase());
+        let current = std::fs::metadata(&e.path).ok().map(|m| (m.len(), library::modified_ms(&m), library::file_attrs(&m)));
+        let verdict = eligible(&e, now, in_use, current);
+        if verdict == Verdict::Wait {
+            continue;
+        }
+        // A failed free keeps the entry, to try again next minute.
+        if verdict == Verdict::Free && crate::cloud::free(Path::new(&e.path)).is_err() {
+            return;
+        }
+        let mut h = state.hydrated.lock().unwrap();
+        h.remove(&e.path);
+        let _ = h.save(&hydrated_path(&state));
+        return;
+    }
+}
+
+#[cfg(windows)]
+fn lower_thread_priority() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+#[cfg(not(windows))]
+fn lower_thread_priority() {}
 
 /// Stop downloading `path` (no-op if it isn't downloading).
 #[tauri::command]

@@ -86,3 +86,6 @@ export const hydrate = (path: string) => invoke<ClipInfo>('hydrate', { path });
 export const cancelHydrate = (path: string) => invoke<void>('cancel_hydrate', { path });
 export const onHydrateProgress = (cb: (p: { path: string; done: number; total: number }) => void): Promise<UnlistenFn> =>
   listen<{ path: string; done: number; total: number }>('hydrate-progress', (e) => cb(e.payload));
+/** The player shows / stopped showing a clip (a downloaded cloud clip goes back 10 min after release). */
+export const clipInUse = (path: string) => invoke<void>('clip_in_use', { path });
+export const clipReleased = (path: string) => invoke<void>('clip_released', { path });

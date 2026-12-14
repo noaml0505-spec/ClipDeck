@@ -179,7 +179,9 @@ pub fn run() {
             commands::check_update_verbose,
             commands::install_update,
             commands::hydrate,
-            commands::cancel_hydrate
+            commands::cancel_hydrate,
+            commands::clip_in_use,
+            commands::clip_released
         ])
         .build(tauri::generate_context!())
         .expect("error while running ClipDeck");

@@ -78,6 +78,60 @@ impl Hydrated {
     }
 }
 
+/// How long after the player stops showing a downloaded clip it goes back to the cloud.
+pub const FREE_AFTER_MS: i64 = 10 * 60 * 1000;
+const PINNED: u32 = 0x80000;
+const UNPINNED: u32 = 0x100000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Not yet (in use, or released less than `FREE_AFTER_MS` ago).
+    Wait,
+    /// Return it to the cloud now.
+    Free,
+    /// Forget it without touching the file: gone, changed, pinned by the user, or already
+    /// back in the cloud.
+    Drop,
+}
+
+/// What to do with `e` now. `current` is the file's (size, modified ms, attributes), or `None`
+/// if it is gone.
+pub fn eligible(e: &Entry, now_ms: i64, in_use: bool, current: Option<(u64, i64, u32)>) -> Verdict {
+    let Some((size, mtime, attrs)) = current else { return Verdict::Drop };
+    if size != e.size || mtime != e.modified_ms || attrs & PINNED != 0 || crate::library::is_cloud_only(attrs) {
+        return Verdict::Drop;
+    }
+    if in_use || now_ms - e.last_used_ms < FREE_AFTER_MS {
+        return Verdict::Wait;
+    }
+    Verdict::Free
+}
+
+#[cfg(windows)]
+fn set_attrs(path: &Path, attrs: u32) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    if unsafe { windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(w.as_ptr(), attrs) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Ask the cloud provider to drop the local copy (Explorer's "Free up space"): set *unpinned*,
+/// clear *pinned*. Content is never deleted or rewritten; the provider frees it once in sync.
+#[cfg(windows)]
+pub fn free(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let attrs = std::fs::metadata(path)?.file_attributes();
+    // NORMAL (0x80) is only valid on its own.
+    set_attrs(path, (attrs & !(PINNED | 0x80)) | UNPINNED)
+}
+
+#[cfg(not(windows))]
+pub fn free(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -125,6 +179,55 @@ mod tests {
         assert_eq!(Hydrated::load(&p), h);
         h.remove("C:\\C\\B.MP4");
         assert_eq!(h.entries.len(), 1);
+    }
+
+    const MIN: i64 = 60_000;
+    const NOW: i64 = 1_000 * MIN;
+
+    #[test]
+    fn eligible_waits_ten_minutes_after_release() {
+        let e = entry("a", NOW - 9 * MIN);
+        assert_eq!(eligible(&e, NOW, false, Some((10, 5, 0))), Verdict::Wait);
+        let e = entry("a", NOW - 10 * MIN);
+        assert_eq!(eligible(&e, NOW, false, Some((10, 5, 0))), Verdict::Free);
+    }
+
+    #[test]
+    fn eligible_rejects_in_use() {
+        assert_eq!(eligible(&entry("a", NOW - 60 * MIN), NOW, true, Some((10, 5, 0))), Verdict::Wait);
+    }
+
+    #[test]
+    fn eligible_rejects_pinned() {
+        assert_eq!(eligible(&entry("a", NOW - 60 * MIN), NOW, false, Some((10, 5, 0x80000))), Verdict::Drop);
+    }
+
+    #[test]
+    fn eligible_rejects_changed_file() {
+        let e = entry("a", NOW - 60 * MIN);
+        assert_eq!(eligible(&e, NOW, false, Some((11, 5, 0))), Verdict::Drop);
+        assert_eq!(eligible(&e, NOW, false, Some((10, 6, 0))), Verdict::Drop);
+    }
+
+    #[test]
+    fn eligible_drops_missing_or_already_cloud() {
+        let e = entry("a", NOW - 60 * MIN);
+        assert_eq!(eligible(&e, NOW, false, None), Verdict::Drop);
+        assert_eq!(eligible(&e, NOW, false, Some((10, 5, 0x400000))), Verdict::Drop);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn free_sets_unpinned_and_clears_pinned() {
+        use std::os::windows::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.mp4");
+        std::fs::write(&p, b"x").unwrap();
+        set_attrs(&p, std::fs::metadata(&p).unwrap().file_attributes() | 0x80000).unwrap();
+        free(&p).unwrap();
+        let a = std::fs::metadata(&p).unwrap().file_attributes();
+        assert_eq!(a & 0x100000, 0x100000);
+        assert_eq!(a & 0x80000, 0);
     }
 
     #[test]
